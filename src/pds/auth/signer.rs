@@ -50,7 +50,7 @@ struct DelegationJwtHeader {
 struct DelegationPayload {
     /// Issuer - the user's DID.
     iss: String,
-    /// Subject - the target space URI (`at://{authority}/space/{type}/{skey}`).
+    /// Subject - the target space URI (`at:space/{authority}/{type}/{skey}`).
     sub: String,
     /// Audience - the space authority's space host (`{authority}#atproto_space_host`).
     aud: String,
@@ -97,7 +97,7 @@ struct Confirmation {
 struct SpaceCredentialPayload {
     /// Issuer - the space authority's DID.
     iss: String,
-    /// Subject - the target space URI (`at://{authority}/space/{type}/{skey}`).
+    /// Subject - the target space URI (`at:space/{authority}/{type}/{skey}`).
     sub: String,
     /// Confirmation - binds the credential to the application's DPoP key.
     cnf: Confirmation,
@@ -184,7 +184,7 @@ pub fn sign_service_auth_token(
 /// * `private_key_multibase` - The user's private signing key in multibase format.
 /// * `issuer` - The user's DID (`iss` claim).
 /// * `space_uri` - The target space URI (`sub` claim), in the form
-///   `at://{authority}/space/{spaceType}/{skey}`.
+///   `at:space/{authority}/{spaceType}/{skey}`.
 /// * `authority` - The space authority DID; the token's audience is
 ///   `{authority}#atproto_space_host`.
 /// * `expires_in_seconds` - Token lifetime in seconds.
@@ -243,7 +243,7 @@ pub fn sign_delegation_token(
 ///   `#atproto_space` key, this is the account's `#atproto` signing key.
 /// * `authority` - The space authority DID (`iss` claim).
 /// * `space_uri` - The target space URI (`sub` claim), in the form
-///   `at://{authority}/space/{spaceType}/{skey}`.
+///   `at:space/{authority}/{spaceType}/{skey}`.
 /// * `dpop_jkt` - JWK thumbprint (RFC 7638) of the application's DPoP key, copied
 ///   into the credential's `cnf.jkt` to bind it to that key.
 /// * `expires_in_seconds` - Token lifetime in seconds.

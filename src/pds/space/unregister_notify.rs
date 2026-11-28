@@ -26,15 +26,13 @@ use crate::pds::auth::{auth_failure_response, check_user_auth, AuthType};
 use crate::pds::space::{is_spaces_enabled, spaces_disabled_response};
 use crate::pds::xrpc::{get_caller_info};
 
-/// The fixed marker segment identifying a permissioned-space URI.
-const SPACE_MARKER: &str = "space";
 
 /// Request body for unregisterNotify.
 #[derive(Deserialize)]
 pub struct UnregisterNotifyRequest {
     /// Identifier of the service to stop notifying (e.g. `did:web:bulletin.my#bulletin`).
     service: Option<String>,
-    /// Reference to the space (`at://{authority}/space/{spaceType}/{skey}`).
+    /// Reference to the space (`at:space/{authority}/{spaceType}/{skey}`).
     space: Option<String>,
 }
 
@@ -62,29 +60,22 @@ struct SpaceId {
 }
 
 impl SpaceId {
-    /// `at://{authority}/space/{spaceType}/{skey}`
+    /// `at:space/{authority}/{spaceType}/{skey}`
     fn uri(&self) -> String {
         format!(
-            "at://{}/{}/{}/{}",
-            self.authority, SPACE_MARKER, self.space_type, self.skey
+            "at:space/{}/{}/{}",
+            self.authority, self.space_type, self.skey
         )
     }
 }
 
-/// Parse a permissioned-space URI (`at://{authority}/space/{spaceType}/{skey}`).
+/// Parse a permissioned-space URI (`at:space/{authority}/{spaceType}/{skey}`).
 fn parse_space_uri(uri: &str) -> Option<SpaceId> {
-    let rest = uri.strip_prefix("at://")?;
-    let parts: Vec<&str> = rest.split('/').collect();
-    if parts.len() != 4 || parts[1] != SPACE_MARKER {
-        return None;
-    }
-    if parts[0].is_empty() || parts[2].is_empty() || parts[3].is_empty() {
-        return None;
-    }
+    let space = crate::uri::SpaceUri::from_string(uri)?;
     Some(SpaceId {
-        authority: parts[0].to_string(),
-        space_type: parts[2].to_string(),
-        skey: parts[3].to_string(),
+        authority: space.authority,
+        space_type: space.space_type,
+        skey: space.skey,
     })
 }
 
@@ -256,14 +247,14 @@ mod tests {
     #[test]
     fn parses_valid_space_uri() {
         let space =
-            parse_space_uri("at://did:web:testuser.rustproto.com/space/my.bulletin.board/self")
+            parse_space_uri("at:space/did:web:testuser.rustproto.com/my.bulletin.board/self")
                 .expect("valid space uri");
         assert_eq!(space.authority, "did:web:testuser.rustproto.com");
         assert_eq!(space.space_type, "my.bulletin.board");
         assert_eq!(space.skey, "self");
         assert_eq!(
             space.uri(),
-            "at://did:web:testuser.rustproto.com/space/my.bulletin.board/self"
+            "at:space/did:web:testuser.rustproto.com/my.bulletin.board/self"
         );
     }
 

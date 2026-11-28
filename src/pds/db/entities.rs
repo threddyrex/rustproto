@@ -224,7 +224,7 @@ pub struct DbRepoRecord {
 #[derive(Debug, Clone)]
 pub struct DbSpaceRepoRecord {
     /// Canonical space URI the record belongs to
-    /// (`at://{authority}/space/{spaceType}/{skey}`).
+    /// (`at:space/{authority}/{spaceType}/{skey}`).
     pub space_uri: String,
     /// Collection name (NSID).
     pub collection: String,
@@ -244,7 +244,7 @@ pub struct DbSpaceRepoRecord {
 /// `appAccess`). `com.atproto.simplespace.getSpace` reads this record back.
 #[derive(Debug, Clone)]
 pub struct DbSpace {
-    /// Canonical space URI (`at://{owner}/space/{spaceType}/{skey}`).
+    /// Canonical space URI (`at:space/{owner}/{spaceType}/{skey}`).
     pub uri: String,
     /// DID the space is anchored on (its owner / authority).
     pub owner_did: String,

@@ -33,7 +33,7 @@ use crate::pds::xrpc::{get_caller_info};
 /// Query parameters for getDelegationToken.
 #[derive(Deserialize)]
 pub struct GetDelegationTokenParams {
-    /// Permissioned space URI, in the form `at://{authority}/space/{spaceType}/{skey}`.
+    /// Permissioned space URI, in the form `at:space/{authority}/{spaceType}/{skey}`.
     space: Option<String>,
 }
 
@@ -63,7 +63,7 @@ pub struct GetDelegationTokenError {
 ///
 /// # Query Parameters
 ///
-/// * `space` - Required. Permissioned space URI (`at://{authority}/space/{spaceType}/{skey}`).
+/// * `space` - Required. Permissioned space URI (`at:space/{authority}/{spaceType}/{skey}`).
 ///
 /// # Returns
 ///

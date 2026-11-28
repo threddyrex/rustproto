@@ -37,7 +37,7 @@ use crate::pds::xrpc::{get_caller_info};
 pub struct PutSpaceRecordRequest {
     /// Repository DID (must match the authenticated user).
     repo: Option<String>,
-    /// Reference to the space (`at://{authority}/space/{spaceType}/{skey}`).
+    /// Reference to the space (`at:space/{authority}/{spaceType}/{skey}`).
     space: Option<String>,
     /// Collection NSID.
     collection: Option<String>,
@@ -334,7 +334,7 @@ pub async fn put_space_record(
     // The record URI for a permissioned space includes the author (repo) DID
     // segment between the space URI and the collection/rkey. `SpaceAtUri`
     // codifies this shape:
-    // `at://{authority}/space/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}`.
+    // `at:space/{authority}/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}`.
     let uri = SpaceRecordUri::from_space_uri(&space_ref, &user_did, &collection, &rkey)
         .to_string();
 

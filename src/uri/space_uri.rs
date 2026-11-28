@@ -1,114 +1,133 @@
-//! interacting with at:// uris for permissioned spaces and their records
+//! Identifiers for permissioned spaces and their records.
 
-
-/// The fixed marker segment identifying a permissioned-space URI
 pub const SPACE_MARKER: &str = "space";
 
+/// Validate the generic DID syntax, including percent-encoded octets.
+pub fn is_valid_did(did: &str) -> bool {
+    if did.len() > 2048 || !did.is_ascii() {
+        return false;
+    }
+    let Some((method, id)) = did.strip_prefix("did:").and_then(|s| s.split_once(':')) else {
+        return false;
+    };
+    if method.is_empty()
+        || !method
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || id.is_empty()
+        || id.ends_with(':')
+    {
+        return false;
+    }
+    let bytes = id.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len()
+                && bytes[i + 1].is_ascii_hexdigit()
+                && bytes[i + 2].is_ascii_hexdigit() =>
+            {
+                i += 3
+            }
+            b if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':') => i += 1,
+            _ => return false,
+        }
+    }
+    true
+}
 
-/// URI for a permissioned space.
-///
-/// Shape: `at://{authority}/space/{spaceType}/{skey}`.
+/// A space reference: `at:space/{spaceDid}/{spaceType}/{skey}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpaceUri {
-    /// The DID the space is anchored on (its owner / authority).
     pub authority: String,
-    /// The NSID of the space type (e.g. `my.bulletin.board`).
     pub space_type: String,
-    /// The space key differentiating spaces of the same type under one owner.
     pub skey: String,
 }
 
-
 impl SpaceUri {
-
-    fn new(authority: &str, space_type: &str, skey: &str) -> Self {
-        SpaceUri {
-            authority: authority.to_string(),
-            space_type: space_type.to_string(),
-            skey: skey.to_string(),
-        }
-    }
-
-    /// Parses a space URI string into a `SpaceUri`.
-    ///
-    /// Example: `at://{authority}/space/{spaceType}/{skey}`.
     pub fn from_string(uri: &str) -> Option<Self> {
-        if !uri.starts_with("at://") {
+        let parts: Vec<_> = uri.strip_prefix("at:space/")?.split('/').collect();
+        if parts.len() != 3
+            || !is_valid_did(parts[0])
+            || !Self::is_valid_nsid(parts[1])
+            || !Self::is_valid_skey(parts[2])
+        {
             return None;
         }
-        // Parts: ["at:", "", authority, "space", spaceType, skey]
-        let parts: Vec<&str> = uri.split('/').collect();
-        if parts.len() != 6 || parts[3] != SPACE_MARKER {
-            return None;
-        }
-        let authority = parts[2];
-        let space_type = parts[4];
-        let skey = parts[5];
-
-        if authority.is_empty() || space_type.is_empty() || skey.is_empty() || !Self::is_valid_nsid(space_type) || !Self::is_valid_skey(skey) {
-            return None;
-        }
-
-        Some(SpaceUri::new(authority, space_type, skey))
-    }
-
-    /// Converts the `SpaceUri` back into a space URI string.
-    pub fn to_string(&self) -> String {
-        format!(
-            "at://{}/{}/{}/{}",
-            self.authority, SPACE_MARKER, self.space_type, self.skey
-        )
-    }
-
-    /// Validate that a string is a plausible NSID (dotted, non-empty segments).
-    pub fn is_valid_nsid(nsid: &str) -> bool {
-        if nsid.is_empty() {
-            return false;
-        }
-        let segments: Vec<&str> = nsid.split('.').collect();
-        if segments.len() < 2 {
-            return false;
-        }
-        segments.iter().all(|seg| {
-            !seg.is_empty()
-                && seg
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && seg.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false)
+        Some(Self {
+            authority: parts[0].into(),
+            space_type: parts[1].into(),
+            skey: parts[2].into(),
         })
     }
 
-    /// Validate a record-key-shaped space key.
-    pub fn is_valid_skey(skey: &str) -> bool {
-        if skey.is_empty() || skey.len() > 512 {
-            return false;
+    /// Read an alpha-era stored record value; never use for validating new input.
+    pub fn from_legacy_record_value(uri: &str) -> Option<Self> {
+        let parts: Vec<_> = uri.strip_prefix("at://")?.split('/').collect();
+        if parts.len() != 4 || parts[1] != SPACE_MARKER {
+            return None;
         }
-        if skey == "." || skey == ".." {
-            return false;
-        }
-        skey.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '~'))
+        Self::from_string(&format!("at:space/{}/{}/{}", parts[0], parts[2], parts[3]))
     }
 
+    pub fn is_valid_nsid(nsid: &str) -> bool {
+        if nsid.len() > 317 || !nsid.is_ascii() {
+            return false;
+        }
+        let Some((authority, name)) = nsid.rsplit_once('.') else {
+            return false;
+        };
+        let labels: Vec<_> = authority.split('.').collect();
+        if authority.len() > 253
+            || labels.len() < 2
+            || name.is_empty()
+            || name.len() > 63
+            || !name.as_bytes()[0].is_ascii_alphabetic()
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return false;
+        }
+        labels.iter().enumerate().all(|(i, label)| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.as_bytes()[0].is_ascii_alphanumeric()
+                && (i != 0 || label.as_bytes()[0].is_ascii_alphabetic())
+                && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    }
+
+    pub fn is_valid_skey(key: &str) -> bool {
+        !key.is_empty()
+            && key.len() <= 512
+            && key != "."
+            && key != ".."
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'~'))
+    }
 }
 
+impl std::fmt::Display for SpaceUri {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "at:space/{}/{}/{}",
+            self.authority, self.space_type, self.skey
+        )
+    }
+}
 
-/// URI for a record within a permissioned space.
-///
-/// Shape: `at://{authority}/space/{spaceType}/{skey}/{repoDid}/{collection}/{rkey}`.
+/// A record in a space, identified by its author and record path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpaceRecordUri {
-    /// The DID the space is anchored on (its owner / authority).
     pub authority: String,
-    /// The NSID of the space type (e.g. `my.bulletin.board`).
     pub space_type: String,
-    /// The space key differentiating spaces of the same type under one owner.
     pub skey: String,
-    /// The author (repo) DID the record was written to.
     pub repo_did: String,
-    /// Collection name (NSID).
     pub collection: String,
-    /// Record key.
     pub rkey: String,
 }
 
@@ -121,25 +140,17 @@ impl SpaceRecordUri {
         collection: &str,
         rkey: &str,
     ) -> Self {
-        SpaceRecordUri {
-            authority: authority.to_string(),
-            space_type: space_type.to_string(),
-            skey: skey.to_string(),
-            repo_did: repo_did.to_string(),
-            collection: collection.to_string(),
-            rkey: rkey.to_string(),
+        Self {
+            authority: authority.into(),
+            space_type: space_type.into(),
+            skey: skey.into(),
+            repo_did: repo_did.into(),
+            collection: collection.into(),
+            rkey: rkey.into(),
         }
     }
-
-    /// Builds a space record URI from a space reference plus the author (repo)
-    /// DID, collection and record key.
-    pub fn from_space_uri(
-        space: &SpaceUri,
-        repo_did: &str,
-        collection: &str,
-        rkey: &str,
-    ) -> Self {
-        SpaceRecordUri::new(
+    pub fn from_space_uri(space: &SpaceUri, repo_did: &str, collection: &str, rkey: &str) -> Self {
+        Self::new(
             &space.authority,
             &space.space_type,
             &space.skey,
@@ -148,149 +159,108 @@ impl SpaceRecordUri {
             rkey,
         )
     }
-
-    /// Parses a full space record URI string into a `SpaceRecordUri`.
-    ///
-    /// Example: `at://{authority}/space/{spaceType}/{skey}/{repoDid}/{collection}/{rkey}`.
     pub fn from_string(uri: &str) -> Option<Self> {
-        if !uri.starts_with("at://") {
-            return None;
-        }
-        // Parts: ["at:", "", authority, "space", spaceType, skey, repoDid, collection, rkey]
-        let parts: Vec<&str> = uri.split('/').collect();
-        if parts.len() != 9 || parts[3] != SPACE_MARKER {
-            return None;
-        }
-        let authority = parts[2];
-        let space_type = parts[4];
-        let skey = parts[5];
-        let repo_did = parts[6];
-        let collection = parts[7];
-        let rkey = parts[8];
-        if authority.is_empty()
-            || space_type.is_empty()
-            || skey.is_empty()
-            || repo_did.is_empty()
-            || collection.is_empty()
-            || rkey.is_empty()
+        let parts: Vec<_> = uri.strip_prefix("at:space/")?.split('/').collect();
+        if parts.len() != 6
+            || !is_valid_did(parts[0])
+            || !SpaceUri::is_valid_nsid(parts[1])
+            || !SpaceUri::is_valid_skey(parts[2])
+            || !is_valid_did(parts[3])
+            || !SpaceUri::is_valid_nsid(parts[4])
+            || !SpaceUri::is_valid_skey(parts[5])
         {
             return None;
         }
-        Some(SpaceRecordUri::new(
-            authority, space_type, skey, repo_did, collection, rkey,
+        Some(Self::new(
+            parts[0], parts[1], parts[2], parts[3], parts[4], parts[5],
         ))
     }
+    pub fn from_legacy_record_value(uri: &str) -> Option<Self> {
+        let parts: Vec<_> = uri.strip_prefix("at://")?.split('/').collect();
+        if parts.len() != 7 || parts[1] != SPACE_MARKER {
+            return None;
+        }
+        Self::from_string(&format!(
+            "at:space/{}/{}/{}/{}/{}/{}",
+            parts[0], parts[2], parts[3], parts[4], parts[5], parts[6]
+        ))
+    }
+    pub fn space_uri(&self) -> SpaceUri {
+        SpaceUri {
+            authority: self.authority.clone(),
+            space_type: self.space_type.clone(),
+            skey: self.skey.clone(),
+        }
+    }
+}
 
-    /// Converts the `SpaceRecordUri` back into a full space record URI string.
-    pub fn to_string(&self) -> String {
-        format!(
-            "at://{}/{}/{}/{}/{}/{}/{}",
-            self.authority,
-            SPACE_MARKER,
-            self.space_type,
-            self.skey,
+impl std::fmt::Display for SpaceRecordUri {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}/{}/{}/{}",
+            self.space_uri(),
             self.repo_did,
             self.collection,
             self.rkey
         )
     }
-
-    /// Returns the space URI this record belongs to.
-    pub fn space_uri(&self) -> SpaceUri {
-        SpaceUri::new(&self.authority, &self.space_type, &self.skey)
-    }
 }
-
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::uri::AtUri;
 
     #[test]
-    fn test_space_uri_roundtrip() {
-        let uri = "at://did:web:testuser.rustproto.com/space/my.bulletin.board/self";
-        let space = SpaceUri::from_string(uri).unwrap();
-        assert_eq!(space.authority, "did:web:testuser.rustproto.com");
-        assert_eq!(space.space_type, "my.bulletin.board");
-        assert_eq!(space.skey, "self");
-        assert_eq!(space.to_string(), uri);
-    }
-
-
-    #[test]
-    fn test_space_ref_invalid() {
-        // Missing the `space` marker.
-        assert!(SpaceUri::from_string("at://did:plc:abc/my.type/self").is_none());
-        // Missing skey.
-        assert!(SpaceUri::from_string("at://did:plc:abc/space/my.type").is_none());
-        // Extra segment.
-        assert!(SpaceUri::from_string("at://did:plc:abc/space/my.type/self/extra").is_none());
-        // Not an at:// uri.
-        assert!(SpaceUri::from_string("did:plc:abc/space/my.type/self").is_none());
-    }
-
-    #[test]
-    fn test_space_record_uri_roundtrip() {
-        let uri = "at://did:web:testuser.rustproto.com/space/my.bulletin.board/self/did:web:testuser.rustproto.com/my.bulletin.post/3mtzj6wohu6yq";
-        let record = SpaceRecordUri::from_string(uri).unwrap();
-        assert_eq!(record.authority, "did:web:testuser.rustproto.com");
-        assert_eq!(record.space_type, "my.bulletin.board");
-        assert_eq!(record.skey, "self");
-        assert_eq!(record.repo_did, "did:web:testuser.rustproto.com");
-        assert_eq!(record.collection, "my.bulletin.post");
-        assert_eq!(record.rkey, "3mtzj6wohu6yq");
-        assert_eq!(record.to_string(), uri);
-    }
-
-    #[test]
-    fn test_space_record_uri_from_space_ref() {
-        let space =
-            SpaceUri::from_string("at://did:plc:abc/space/my.bulletin.board/self").unwrap();
-        let record =
-            SpaceRecordUri::from_space_uri(&space, "did:plc:abc", "my.bulletin.post", "rkey1");
+    fn both_forms_and_legacy_reader() {
+        let space = "at:space/did:web:example.com:users:alice/com.example.group/self";
+        let record = format!("{space}/did:web:author.example/com.example.post/3jzfcijpj2z2a");
+        assert_eq!(SpaceUri::from_string(space).unwrap().to_string(), space);
         assert_eq!(
-            record.to_string(),
-            "at://did:plc:abc/space/my.bulletin.board/self/did:plc:abc/my.bulletin.post/rkey1"
+            SpaceRecordUri::from_string(&record).unwrap().to_string(),
+            record
         );
-        assert_eq!(record.space_uri(), space);
+        assert!(SpaceUri::from_string(&record).is_none());
+        assert!(AtUri::is_valid(space) && AtUri::is_valid(&record));
+        let old = "at://did:web:example.com/space/com.example.group/self";
+        assert!(SpaceUri::from_string(old).is_none());
+        assert!(!AtUri::is_valid(old));
+        assert_eq!(
+            SpaceUri::from_legacy_record_value(old).unwrap().to_string(),
+            "at:space/did:web:example.com/com.example.group/self"
+        );
+        let old_record = format!("{old}/did:plc:abc/com.example.post/key");
+        assert!(SpaceRecordUri::from_string(&old_record).is_none());
+        assert_eq!(
+            SpaceRecordUri::from_legacy_record_value(&old_record)
+                .unwrap()
+                .to_string(),
+            "at:space/did:web:example.com/com.example.group/self/did:plc:abc/com.example.post/key"
+        );
+        let public = "at://alice.example/com.example.post/key";
+        assert!(AtUri::is_valid(public));
+        assert_eq!(AtUri::from_at_uri(public).unwrap().to_at_uri(), public);
     }
 
     #[test]
-    fn test_space_record_uri_invalid() {
-        // Space reference only (missing repoDid/collection/rkey).
-        assert!(SpaceRecordUri::from_string("at://did:plc:abc/space/my.type/self").is_none());
-        // Missing rkey.
-        assert!(SpaceRecordUri::from_string(
-            "at://did:plc:abc/space/my.type/self/did:plc:abc/my.bulletin.post"
-        )
-        .is_none());
-        // Missing the `space` marker.
-        assert!(SpaceRecordUri::from_string(
-            "at://did:plc:abc/notspace/my.type/self/did:plc:abc/my.bulletin.post/rkey1"
-        )
-        .is_none());
+    fn rejects_bad_segments() {
+        for uri in [
+            "at:space/alice.example/com.example.group/self",
+            "at:space/did:plc:/com.example.group/self",
+            "at:space/did:plc:ab%xy/com.example.group/self",
+            "at:space/did:plc:abc/com.example/self",
+            "at:space/did:plc:abc/com.example.-group/self",
+            "at:space/did:plc:abc/com.example.group/..",
+            "at:space/did:plc:abc/com.example.group/self/",
+            "at:space/did:plc:abc/com.example.group",
+            "at:space/did:plc:abc/com.example.group/self/did:plc:abc",
+            "at:space/did:plc:abc/com.example.group/self/alice.example/com.example.post/key",
+            "at:space/did:plc:abc/com.example.group/self/did:plc:abc/com.example/key",
+            "at:space/did:plc:abc/com.example.group/self/did:plc:abc/com.example.post/.",
+            "at:space/did:plc:abc/com.example.group/self/did:plc:abc/com.example.post/key/extra",
+        ] {
+            assert!(!AtUri::is_valid(uri), "{uri}");
+        }
     }
-
-    #[test]
-    fn validates_nsid() {
-        assert!(SpaceUri::is_valid_nsid("my.bulletin.board"));
-        assert!(SpaceUri::is_valid_nsid("app.bsky.group"));
-        assert!(!SpaceUri::is_valid_nsid("board"));
-        assert!(!SpaceUri::is_valid_nsid(""));
-        assert!(!SpaceUri::is_valid_nsid("my..board"));
-        assert!(!SpaceUri::is_valid_nsid("my.1bad.board"));
-    }
-
-    #[test]
-    fn validates_skey() {
-        assert!(SpaceUri::is_valid_skey("self"));
-        assert!(SpaceUri::is_valid_skey("3kabc"));
-        assert!(!SpaceUri::is_valid_skey(""));
-        assert!(!SpaceUri::is_valid_skey("."));
-        assert!(!SpaceUri::is_valid_skey(".."));
-        assert!(!SpaceUri::is_valid_skey("has/slash"));
-    }
-
 }
-
