@@ -6,7 +6,7 @@ use super::{format_record_element, LtHash};
 use crate::repo::{CidV1, DagCborObject, DagCborValue};
 use crate::uri::{is_valid_did, SpaceUri};
 
-fn valid_tid(rev: &str) -> bool {
+pub(super) fn valid_tid(rev: &str) -> bool {
     let b = rev.as_bytes();
     b.len() == 13
         && b"234567abcdefghij".contains(&b[0])
