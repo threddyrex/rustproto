@@ -21,6 +21,7 @@ use rustproto::cli::{
     get_post::cmd_get_post,
     get_repo::cmd_get_repo,
     inspect_firehose_event::cmd_inspect_firehose_event,
+    inspect_star::cmd_inspect_star,
     install_config::cmd_install_config,
     install_db::cmd_install_db,
     list_config_properties::cmd_list_config_properties,
@@ -93,6 +94,7 @@ async fn main() {
         "getrepo" => cmd_get_repo(&arguments).await,
         "help" => print_usage(),
         "inspectfirehoseevent" => cmd_inspect_firehose_event(&arguments),
+        "inspectstar" => cmd_inspect_star(&arguments),
         "installconfig" => cmd_install_config(&arguments),
         "installdb" => cmd_install_db(&arguments),
         "listconfigproperties" | "list_config_properties" => {
@@ -138,6 +140,7 @@ fn print_usage() {
     println!("  WalkMst                Walk and print the MST structure of a repository");
     println!("  StartFirehoseConsumer  Listen to a PDS firehose and print events");
     println!("  InspectFirehoseEvent   Inspect a stored firehose event (for debugging)");
+    println!("  InspectStar            Inspect a local STAR archive (space repo, space meta, or generic)");
     println!("  GetPlcHistory          Get PLC history for an actor and check repo status");
     println!("  GetPdsInfo             Get PDS info (health, description, repos)");
     println!("  GetBlob                Download a blob by CID for an actor");
@@ -166,6 +169,7 @@ fn print_usage() {
     println!("  /all <true|false>     Use all resolution methods");
     println!("  /dataDir <path>       Path to data directory");
     println!("  /repoFile <path>      Path to CAR file (for repo commands)");
+    println!("  /starFile <path>      Path to STAR archive (for InspectStar)");
     println!("  /collection <type>    Filter by collection type (e.g., app.bsky.feed.post)");
     println!("  /month <yyyy-MM>      Filter by month (e.g., 2024-01)");
     println!("  /deleteLikes <bool>   Delete likes (default: false)");
@@ -202,6 +206,7 @@ fn print_usage() {
     println!("  rustproto /command WalkMst /actor alice.bsky.social /dataDir ./data");
     println!("  rustproto /command WalkMst /repoFile ./repo.car");
     println!("  rustproto /command StartFirehoseConsumer /actor alice.bsky.social /dataDir ./data");
+    println!("  rustproto /command InspectStar /starFile ./space-repo.star");
     println!("  rustproto /command GetPlcHistory /actor alice.bsky.social");
     println!("  rustproto /command GetPdsInfo /actor alice.bsky.social");
     println!("  rustproto /command GetPost /uri at://did:plc:xxx/app.bsky.feed.post/abc123");

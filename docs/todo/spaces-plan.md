@@ -32,7 +32,7 @@ space type: the baseline policies are personal, member-based, and managed.
 |---|---|---|
 | `src\uri` | Space references and record URIs, parsing, and validation alongside public AT URIs | The legacy parser is in `src\uri\space_uri.rs` start with that as base for impl |
 | `src\space` | Pure space-repo types and algorithms: commits, operations, record-set hashing, revisions, and validation | Record bytes and CIDs exist; LtHash, commits, and oplogs are planned. Keep space repos distinct from public MST repos |
-| `src\star` and space protocol code | Generic STAR framing in `src\star`; space-repo and space-meta profile adapters with the space protocol code | Planned |
+| `src\star` and space protocol code | Generic STAR framing in `src\star`; space-repo and space-meta profile adapters with the space protocol code | Generic framing and strict DRISL metadata in `src\star`; `atproto-space-repo` and `atproto-space-meta` adapters in `src\space`. Authenticated download verification waits for Step 5 |
 | Shared protocol/crypto modules | HTTP message signatures, HPKE key agreement, and response MACs, independent of PDS state | Planned; reuse vetted primitives and existing key handling where appropriate |
 | `src\pds\space` | PDS-specific lifecycle, policy evaluation, membership, writer tracking, credential issuance, sync orchestration, and XRPC handlers | Prototype handlers exist; current-alpha behavior is largely planned. Separate authority/space-host and repo-host responsibilities as the module grows |
 | `src\pds\db` | Space and repo persistence, members, writers, revisions, oplogs, outbox, registrations, and revocations; transactional updates | Space configuration, records, and old notification registrations exist; the fuller schema is planned |
@@ -40,7 +40,7 @@ space type: the baseline policies are personal, member-based, and managed.
 | `src\pds\installer.rs` and DID/key handling | Provision, publish, and manage the separate KEM key | Planned |
 | `src\pds\background_jobs.rs` and `src\pds\space` | Schedule and execute durable notifications, retries, and cleanup; keep space-specific worker logic with the space service | Registration intent exists; delivery and writer sequencing are planned |
 | `src\pds\server.rs` and `src\pds\admin` | Route registration, feature gating, and operational/admin visibility | Existing routes and admin page need updating |
-| `src\cli` and `tests` | Offline archive tools, a minimal syncer harness, fixtures, and interoperability tests | Planned; a production syncer/AppView is outside the first target |
+| `src\cli` and `tests` | Offline archive tools, a minimal syncer harness, fixtures, and interoperability tests | `InspectStar` exists; upstream STAR interop fixtures and tests, and the syncer harness, are planned. A production syncer/AppView is outside the first target |
 
 Keep the space-host, repo-host, and syncer roles distinct: a PDS serves the
 first two roles, while a syncer need not be a PDS. Membership is not the same

@@ -10,5 +10,6 @@ pub mod mst;
 pub mod pds;
 pub mod repo;
 pub mod space;
+pub mod star;
 pub mod uri;
 pub mod ws;
