@@ -36,7 +36,7 @@ use crate::pds::xrpc::{get_caller_info};
 /// Query parameters for getSpace.
 #[derive(Deserialize)]
 pub struct GetSpaceParams {
-    /// Reference to the space (`at://{authority}/space/{spaceType}/{skey}`).
+    /// Reference to the space (`at:space/{authority}/{spaceType}/{skey}`).
     space: Option<String>,
 }
 

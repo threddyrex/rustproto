@@ -30,8 +30,6 @@ use crate::pds::auth::{auth_failure_response, check_user_auth, AuthType};
 use super::{is_spaces_enabled, spaces_disabled_response};
 use crate::pds::xrpc::{get_caller_info};
 
-/// The fixed marker segment identifying a permissioned-space URI.
-const SPACE_MARKER: &str = "space";
 
 /// Known `policy` union variants (user-access policy).
 const POLICY_PUBLIC: &str = "com.atproto.simplespace.defs#publicPolicy";
@@ -217,8 +215,8 @@ pub async fn create_space(
     };
 
     let uri = format!(
-        "at://{}/{}/{}/{}",
-        owner_did, SPACE_MARKER, body.space_type, skey
+        "at:space/{}/{}/{}",
+        owner_did, body.space_type, skey
     );
 
     // A space with this owner, type, and skey may not already exist.

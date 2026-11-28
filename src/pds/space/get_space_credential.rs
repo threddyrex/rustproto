@@ -61,7 +61,7 @@ const DPOP_MAX_AGE_SECS: i64 = 300;
 /// Request body for getSpaceCredential.
 #[derive(Deserialize)]
 pub struct GetSpaceCredentialRequest {
-    /// Permissioned space URI (`at://{authority}/space/{spaceType}/{skey}`).
+    /// Permissioned space URI (`at:space/{authority}/{spaceType}/{skey}`).
     space: Option<String>,
     /// Optional client attestation JWT establishing the app's identity.
     ///
