@@ -80,7 +80,7 @@ fn decode_flat_map(bytes: &[u8]) -> Result<DagCborObject, String> {
 }
 
 // Space records are DAG-CBOR CIDv1/sha2-256 links, in canonical lower-case base32.
-fn valid_cid(cid: &str) -> bool {
+pub(super) fn valid_cid(cid: &str) -> bool {
     if cid.len() != 59
         || !cid
             .bytes()
