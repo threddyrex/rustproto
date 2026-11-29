@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod firehose;
 pub mod fs;
+pub mod httpsig;
 pub mod log;
 pub mod mst;
 pub mod pds;

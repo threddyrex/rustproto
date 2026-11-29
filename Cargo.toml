@@ -43,3 +43,5 @@ url = "2.5"
 urlencoding = "2.1"
 rsa = { version = "0.9", features = ["sha2"] }
 tempfile = "3.27"
+sfv = "0.16"
+http = "1"
