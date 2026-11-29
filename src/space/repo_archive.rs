@@ -6,7 +6,8 @@
 //! checks the result against the commit's `data` once the archive ends.
 //!
 //! Reading checks that the archive is internally consistent. It does not
-//! authenticate the commit: that needs the response MAC (Step 5).
+//! authenticate the commit: [`super::open_verified_repo_star`] checks it
+//! against the response MAC.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
