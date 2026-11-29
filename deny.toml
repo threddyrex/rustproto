@@ -71,6 +71,7 @@ feature-depth = 1
 # output a note when they are encountered.
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "Marvin Attack timing sidechannel in `rsa`. No fixed version is available upstream yet; tracked here until the `rsa` crate ships a patched release." },
+    { id = "RUSTSEC-2026-0543", reason = "The `chrono` crate is unmaintained, and no safe upgrade is available. Revisit when a maintained replacement or upstream migration is available." },
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
