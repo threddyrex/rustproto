@@ -130,7 +130,8 @@ impl Installer {
         PdsDb::create_table_statistic(&conn, log)?;
         PdsDb::create_table_space(&conn, log)?;
         PdsDb::create_table_space_notify_registration(&conn, log)?;
-        PdsDb::create_table_space_repo_record(&conn, log)?;
+        PdsDb::reset_legacy_space_data(&conn, log)?;
+        PdsDb::create_tables_space_repo(&conn, log)?;
         PdsDb::create_table_config_property(&conn, log)?;
 
         log.info("Database installation complete.");

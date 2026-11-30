@@ -108,6 +108,32 @@ pub async fn get_blob(
             .into_response();
     }
 
+    // Blobs referenced only by permissioned space records are served solely
+    // through com.atproto.space.getBlob.
+    match state.db.is_private_space_blob(cid) {
+        Ok(false) => {}
+        Ok(true) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(GetBlobError {
+                    error: "NotFound".to_string(),
+                    message: "Blob not found".to_string(),
+                }),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(GetBlobError {
+                    error: "InternalError".to_string(),
+                    message: format!("Failed to check blob existence: {}", e),
+                }),
+            )
+                .into_response();
+        }
+    }
+
     // Check if blob bytes exist on disk
     let blob_db = create_blob_db(&state.lfs, state.log);
     match blob_db.has_blob_bytes(cid) {
