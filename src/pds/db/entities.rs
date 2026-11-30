@@ -215,17 +215,17 @@ pub struct DbRepoRecord {
     pub dag_cbor_bytes: Vec<u8>,
 }
 
-/// A record stored in a permissioned space's repository.
+/// A record stored in one author's repo within a permissioned space.
 ///
-/// This is the space-scoped parallel of [`DbRepoRecord`]: records created
-/// through `com.atproto.space.createRecord` are stored here, keyed by the space
-/// they belong to (`space_uri`) in addition to their collection and record key.
-/// Like repo records, the record body is persisted as DAG-CBOR bytes.
+/// Keyed by `(space, repo, collection, rkey)`. The author (`repo`) is explicit
+/// even though rustproto hosts a single account. Record bytes are kept exactly
+/// as written so their CID never changes.
 #[derive(Debug, Clone)]
-pub struct DbSpaceRepoRecord {
-    /// Canonical space URI the record belongs to
-    /// (`at:space/{authority}/{spaceType}/{skey}`).
-    pub space_uri: String,
+pub struct DbSpaceRecord {
+    /// Canonical space URI (`at:space/{authority}/{spaceType}/{skey}`).
+    pub space: String,
+    /// Author DID of the repo holding the record.
+    pub repo: String,
     /// Collection name (NSID).
     pub collection: String,
     /// Record key.
@@ -233,7 +233,39 @@ pub struct DbSpaceRepoRecord {
     /// CID of the record (base32 encoded).
     pub cid: String,
     /// DAG-CBOR serialized record data.
-    pub dag_cbor_bytes: Vec<u8>,
+    pub value: Vec<u8>,
+    /// Repo revision (TID) that last wrote the record.
+    pub repo_rev: String,
+    /// When the record was last written.
+    pub indexed_at: String,
+}
+
+/// One entry in a space repo's operation log. `cid` is absent for deletes,
+/// `prev` for creates. Operations sharing a `rev` were one commit, applied in
+/// `idx` order.
+#[derive(Debug, Clone)]
+pub struct DbSpaceRecordOp {
+    pub rev: String,
+    pub idx: i64,
+    pub collection: String,
+    pub rkey: String,
+    pub cid: Option<String>,
+    pub prev: Option<String>,
+    /// The record's bytes, only when `cid` is still the record's current CID.
+    pub value: Option<Vec<u8>>,
+}
+
+/// The newest repo update for one `(space, repo)` still to be announced to the
+/// space authority via `com.atproto.space.notifyRepoUpdate`.
+#[derive(Debug, Clone)]
+pub struct DbSpaceRepoNotice {
+    pub space: String,
+    pub repo: String,
+    pub repo_rev: String,
+    /// SHA-256 digest of the repo's LtHash state at `repo_rev`.
+    pub data: Vec<u8>,
+    pub attempts: i64,
+    pub created_date: String,
 }
 
 /// A permissioned space managed by the `simplespace` implementation.

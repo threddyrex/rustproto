@@ -2,20 +2,41 @@
 //!
 
 
+mod apply_writes;
+mod clear_records;
 mod create_space;
 mod create_space_record;
+mod delete_space_record;
 mod get_delegation_token;
+mod get_latest_commit;
 mod get_space;
+mod get_space_blob;
 mod get_space_credential;
+mod get_space_repo;
+mod get_space_repo_record;
+mod list_repo_ops;
+mod list_space_blobs;
+mod list_space_records;
 mod put_space_record;
 mod register_notify;
+mod repo_common;
 mod unregister_notify;
 
+pub use apply_writes::apply_writes;
+pub use clear_records::clear_records;
 pub use create_space::create_space;
 pub use create_space_record::create_space_record;
+pub use delete_space_record::delete_space_record;
 pub use get_delegation_token::get_delegation_token;
+pub use get_latest_commit::get_latest_commit;
 pub use get_space::get_space;
+pub use get_space_blob::get_space_blob;
 pub use get_space_credential::get_space_credential;
+pub use get_space_repo::get_space_repo;
+pub use get_space_repo_record::get_space_repo_record;
+pub use list_repo_ops::list_repo_ops;
+pub use list_space_blobs::list_space_blobs;
+pub use list_space_records::list_space_records;
 pub use put_space_record::put_space_record;
 pub use register_notify::register_notify;
 pub use unregister_notify::unregister_notify;

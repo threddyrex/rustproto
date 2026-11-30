@@ -101,6 +101,23 @@ pub async fn list_blobs(
         None
     };
 
+    // Blobs referenced only by permissioned space records are not public. The
+    // cursor still advances past them.
+    let private = match state.db.filter_private_space_blobs(&blobs) {
+        Ok(private) => private,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ListBlobsError {
+                    error: "InternalError".to_string(),
+                    message: format!("Failed to list blobs: {}", e),
+                }),
+            )
+                .into_response();
+        }
+    };
+    let blobs: Vec<String> = blobs.into_iter().filter(|cid| !private.contains(cid)).collect();
+
     // Return response
     let response = ListBlobsResponse {
         cids: blobs,

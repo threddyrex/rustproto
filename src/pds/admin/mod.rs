@@ -11,7 +11,6 @@ mod passkey_auth;
 mod passkeys;
 mod register_passkey;
 mod sessions;
-mod spaces;
 mod stats;
 mod stats_ip;
 mod stats_writes;
@@ -32,7 +31,7 @@ pub use stats::{
     admin_delete_old_statistics,
 };
 pub use stats_ip::admin_stats_ip;
-pub use spaces::{admin_spaces, admin_delete_space, admin_delete_notify_registration};pub use stats_writes::admin_stats_writes;
+pub use stats_writes::admin_stats_writes;
 pub use actions::{admin_actions_get, admin_actions_post};
 pub use passkey_auth::{admin_passkey_authentication_options, admin_authenticate_passkey};
 pub use passkeys::{admin_passkeys, admin_delete_passkey, admin_delete_passkey_challenge};
@@ -79,7 +78,6 @@ pub fn get_navbar_html(active_page: &str) -> String {
         <div class="navbar">
             <a href="/admin/" class="nav-btn{home}">🏠 Home</a>
             <a href="/admin/sessions" class="nav-btn{sessions}">🔐 Sessions</a>
-            <a href="/admin/spaces" class="nav-btn{spaces}">🚀 Spaces</a>
             <a href="/admin/stats" class="nav-btn{stats}">📊 Stats</a>
             <a href="/admin/stats_ip" class="nav-btn{stats_ip}">📊 Stats (ip)</a>
             <a href="/admin/stats_writes" class="nav-btn{stats_writes}">📊 Stats (writes)</a>
@@ -96,7 +94,6 @@ pub fn get_navbar_html(active_page: &str) -> String {
         stats = active_class("stats", active_page),
         stats_writes = active_class("stats_writes", active_page),
         stats_ip = active_class("stats_ip", active_page),
-        spaces = active_class("spaces", active_page),
         config = active_class("config", active_page),
         actions = active_class("actions", active_page),
         passkeys = active_class("passkeys", active_page),
