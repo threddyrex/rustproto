@@ -35,7 +35,7 @@ space type: the baseline policies are personal, member-based, and managed.
 | `src\star` and space protocol code | Generic STAR framing in `src\star`; space-repo and space-meta profile adapters with the space protocol code | Generic framing and strict DRISL metadata in `src\star`; `atproto-space-repo` and `atproto-space-meta` adapters in `src\space`, with MAC-authenticated snapshot reads in `src\space\mac.rs` |
 | Shared protocol/crypto modules | HTTP message signatures, HPKE key agreement, and response MACs, independent of PDS state | Generic RFC 9421 signatures (tag selection, signature bases, ECDSA P-256, HMAC-SHA256, structured fields via `sfv`) in `src\httpsig`; the space credential profile in `src\space\credential_signature.rs`. HPKE secret export (P-256 ECDH + HKDF, checked against RFC 9180 vectors) in `src\space\kem.rs`, the `atproto-space-commit`/`atproto-space-record` response MACs in `src\space\mac.rs`, and `SpaceError` codes in `src\space\error.rs`; PDS wiring for Step 8 |
 | `src\pds\space` | PDS-specific lifecycle, policy evaluation, membership, writer tracking, credential issuance, sync orchestration, and XRPC handlers | Prototype handlers exist; current-alpha behavior is largely planned. Separate authority/space-host and repo-host responsibilities as the module grows |
-| `src\pds\db` | Space and repo persistence, members, writers, revisions, oplogs, outbox, registrations, and revocations; transactional updates | Space configuration, records, and old notification registrations exist; the fuller schema is planned |
+| `src\pds\db` | Space and repo persistence, members, writers, revisions, oplogs, outbox, registrations, and revocations; transactional updates | Space-specific persistence is separated into `space_db.rs` and `space_entities.rs`; the fuller schema is planned |
 | `src\pds\auth` and `src\pds\oauth` | Credential and delegation integration, OAuth `space:` scope matching, and consent display | Prototype auth exists; current signature-based credentials and granular scopes are planned. Preserve ordinary OAuth DPoP |
 | `src\pds\installer.rs` and DID/key handling | Provision, publish, and manage the separate KEM key | Planned |
 | `src\pds\background_jobs.rs` and `src\pds\space` | Schedule and execute durable notifications, retries, and cleanup; keep space-specific worker logic with the space service | Registration intent exists; delivery and writer sequencing are planned |
@@ -327,8 +327,8 @@ and the current repo-method Lexicons.
 **Coding concepts:** SQLite schema setup, transactions, operation logs,
 concurrency, recovery.
 
-**Source code examples:** `src\pds\db\pds_db.rs`,
-`src\pds\db\entities.rs`, `src\pds\space\create_space_record.rs`,
+**Source code examples:** `src\pds\db\space_db.rs`,
+`src\pds\db\space_entities.rs`, `src\pds\space\create_space_record.rs`,
 `src\pds\space\put_space_record.rs`, `src\pds\user_repo.rs`,
 `src\pds\blob_db.rs`, and `tests\pds_db_tests.rs`.
 
@@ -592,7 +592,7 @@ control.
 
 **Coding concepts:** Key lifecycle, operational recovery, account status.
 
-**Source code examples:** `src\pds\installer.rs`, `src\pds\db\pds_db.rs`,
+**Source code examples:** `src\pds\installer.rs`, `src\pds\db\space_db.rs`,
 `src\pds\auth\signer.rs`, `src\pds\admin\spaces.rs`,
 and `src\pds\background_jobs.rs`.
 
