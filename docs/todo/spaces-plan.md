@@ -362,6 +362,7 @@ concurrency, recovery.
 7. Keep these records out of the public MST, public CAR exports, and firehose.
    Blob access must check references in the requested space; knowing a CID is
    not authorization. Audit public blob paths for private-only blob exposure.
+8. All endpoints MUST be gated by the FeatureEnabled_Spaces config property.
 
 Scope enforcement is a prerequisite for exposing these routes; build/test the
 storage engine first and wire it publicly only with Step 7.
