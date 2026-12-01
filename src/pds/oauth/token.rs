@@ -217,8 +217,8 @@ async fn handle_authorization_code(
 
     // Get scope and auth type from original request. `include:<nsid>` permission
     // sets are resolved and expanded into concrete granular scopes here, at
-    // session creation time; the expanded string is what gets stored on the
-    // session and used for the access token (and reused verbatim on refresh).
+    // session creation time. The access token uses the expanded scope, while
+    // the response reports the original granted scope.
     let requested_scope = get_form_value(&oauth_request.body, "scope").unwrap_or_default();
     let app_view_host_name = state
         .db
@@ -325,7 +325,7 @@ async fn handle_authorization_code(
         token_type: "DPoP".to_string(),
         expires_in: expires_in_seconds,
         refresh_token,
-        scope,
+        scope: requested_scope,
         sub: user_did,
     })
     .into_response()
@@ -479,7 +479,7 @@ async fn handle_refresh_token(
         token_type: "DPoP".to_string(),
         expires_in: expires_in_seconds,
         refresh_token: new_refresh_token,
-        scope: oauth_session.scope,
+        scope: oauth_session.requested_scope,
         sub: user_did,
     })
     .into_response()
@@ -541,6 +541,15 @@ fn generate_oauth_access_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::LazyLock;
+
+    use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+    use serde_json::{Value, json};
+
+    use crate::fs::LocalFileSystem;
+    use crate::log::Logger;
+    use crate::pds::db::{OauthRequest, PdsDb};
+    use crate::pds::installer::Installer;
 
     #[test]
     fn test_compute_s256_code_challenge() {
@@ -548,5 +557,115 @@ mod tests {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         let expected = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
         assert_eq!(compute_s256_code_challenge(verifier), expected);
+    }
+
+    #[tokio::test]
+    async fn token_responses_report_requested_scope_while_tokens_use_resolved_scope() {
+        static LOG: LazyLock<Logger> = LazyLock::new(Logger::default_logger);
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &LOG, false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        db.set_config_property_bool("FeatureEnabled_Oauth", true)
+            .unwrap();
+        db.set_config_property("PdsHostname", "pds.example.com")
+            .unwrap();
+        db.set_config_property("UserDid", "did:example:alice").unwrap();
+        db.set_config_property("JwtSecret", "test-secret").unwrap();
+        let state = Arc::new(PdsState { log: &LOG, lfs, db });
+
+        let save_permissions = |collection: &str| {
+            state.lfs.save_lexicon_schema(
+                "space.example.permissions",
+                &json!({
+                    "defs": {"main": {"permissions": [{
+                        "type": "permission", "resource": "repo", "collection": [collection]
+                    }]}}
+                }),
+            ).unwrap();
+        };
+        save_permissions("space.example.post");
+
+        let signing_key = SigningKey::from_bytes((&[1u8; 32]).into()).unwrap();
+        let point = signing_key.verifying_key().to_sec1_point(false);
+        let header = json!({
+            "typ": "dpop+jwt", "alg": "ES256",
+            "jwk": {
+                "kty": "EC", "crv": "P-256",
+                "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
+                "y": URL_SAFE_NO_PAD.encode(point.y().unwrap())
+            }
+        });
+        let payload = json!({
+            "jti": "test-proof", "htm": "POST",
+            "htu": "https://pds.example.com/oauth/token",
+            "iat": chrono::Utc::now().timestamp()
+        });
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(payload.to_string())
+        );
+        let signature: Signature = signing_key.sign(signed.as_bytes());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "DPoP",
+            format!("{}.{}", signed, URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+                .parse()
+                .unwrap(),
+        );
+
+        let requested_scope = "atproto include:space.example.permissions blob:image/*";
+        let verifier = "test-verifier";
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("scope", requested_scope)
+            .append_pair("code_challenge", &compute_s256_code_challenge(verifier))
+            .append_pair("redirect_uri", "https://client.example.com/callback")
+            .append_pair("client_id", "https://client.example.com/metadata")
+            .finish();
+        state.db.insert_oauth_request(&OauthRequest {
+            request_uri: "test-request".to_string(),
+            expires_date: "9999-12-31T23:59:59Z".to_string(),
+            dpop: String::new(),
+            body,
+            authorization_code: Some("test-code".to_string()),
+            auth_type: Some("Passkey".to_string()),
+        }).unwrap();
+
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "authorization_code")
+            .append_pair("code", "test-code")
+            .append_pair("code_verifier", verifier)
+            .append_pair("redirect_uri", "https://client.example.com/callback")
+            .append_pair("client_id", "https://client.example.com/metadata")
+            .finish();
+        let response = oauth_token(State(state.clone()), headers.clone(), Bytes::from(body))
+            .await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let result: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap(),
+        ).unwrap();
+        assert_eq!(result["scope"], requested_scope);
+        let claims: Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD.decode(result["access_token"].as_str().unwrap().split('.').nth(1).unwrap()).unwrap(),
+        ).unwrap();
+        assert_eq!(claims["scope"], "atproto repo:space.example.post blob:image/*");
+
+        save_permissions("space.example.like");
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "refresh_token")
+            .append_pair("refresh_token", result["refresh_token"].as_str().unwrap())
+            .finish();
+        let response = oauth_token(State(state.clone()), headers, Bytes::from(body))
+            .await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let result: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap(),
+        ).unwrap();
+        assert_eq!(result["scope"], requested_scope);
+        let claims: Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD.decode(result["access_token"].as_str().unwrap().split('.').nth(1).unwrap()).unwrap(),
+        ).unwrap();
+        assert_eq!(claims["scope"], "atproto repo:space.example.like blob:image/*");
     }
 }
