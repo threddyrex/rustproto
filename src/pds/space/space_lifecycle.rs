@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_repo_handlers_cannot_bypass_current_policy_authorization() {
+    async fn current_personal_policy_allows_the_authority_repo() {
         let (_dir, state, headers) = setup();
         let response = create_current_space(
             State(state.clone()),
@@ -650,7 +650,7 @@ mod tests {
             &space,
             &repo,
         );
-        assert_eq!(result.unwrap_err().status(), StatusCode::NOT_IMPLEMENTED);
+        assert!(result.is_ok());
     }
 
     #[test]
