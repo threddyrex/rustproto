@@ -170,6 +170,8 @@ impl Installer {
     ) -> Result<(), InstallerError> {
         let db = PdsDb::connect(lfs)?;
 
+        super::kem_key::ensure_kem_key(&db)?;
+
         // Admin password
         let admin_password = Self::generate_random_password(24);
         let hashed_password = Self::hash_password(&admin_password);

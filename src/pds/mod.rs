@@ -10,6 +10,7 @@ pub mod blob_db;
 pub mod db;
 pub mod firehose_event_generator;
 pub mod installer;
+pub mod kem_key;
 pub mod oauth;
 pub mod server;
 pub mod space;

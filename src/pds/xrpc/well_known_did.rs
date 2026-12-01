@@ -18,7 +18,9 @@ use axum::{
 use serde::Serialize;
 
 use crate::pds::db::StatisticKey;
+use crate::pds::kem_key::get_kem_key;
 use crate::pds::server::PdsState;
+use crate::space::kem_did_key;
 use super::{get_caller_info};
 
 /// Verification method in the DID document.
@@ -118,6 +120,32 @@ pub async fn well_known_did(
         }
     };
 
+    let mut verification_method = vec![VerificationMethod {
+        id: format!("{}#atproto", user_did),
+        r#type: "Multikey".to_string(),
+        controller: user_did.clone(),
+        public_key_multibase,
+    }];
+    match get_kem_key(&state.db) {
+        Ok(Some(key)) => {
+            let public_key = kem_did_key(&key.public_key());
+            verification_method.push(VerificationMethod {
+                id: format!("{}#atproto_kem", user_did),
+                r#type: "Multikey".to_string(),
+                controller: user_did.clone(),
+                public_key_multibase: public_key["did:key:".len()..].to_string(),
+            });
+        }
+        Ok(None) => {}
+        Err(error) => {
+            state.log.error(&format!("Failed to load KEM key: {}", error));
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "ServerError", "message": "KEM key configuration invalid"})),
+            ).into_response();
+        }
+    }
+
     let did_doc = DidDocument {
         context: vec![
             "https://www.w3.org/ns/did/v1".to_string(),
@@ -126,12 +154,7 @@ pub async fn well_known_did(
         ],
         id: user_did.clone(),
         also_known_as: vec![format!("at://{}", user_handle)],
-        verification_method: vec![VerificationMethod {
-            id: format!("{}#atproto", user_did),
-            r#type: "Multikey".to_string(),
-            controller: user_did.clone(),
-            public_key_multibase,
-        }],
+        verification_method,
         service: vec![Service {
             id: "#atproto_pds".to_string(),
             r#type: "AtprotoPersonalDataServer".to_string(),

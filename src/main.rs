@@ -15,6 +15,7 @@ use rustproto::cli::{
     backup_account::cmd_backup_account,
     create_session::cmd_create_session,
     delete_activity_for_month::cmd_delete_activity_for_month,
+    ensure_kem_key::cmd_ensure_kem_key,
     get_blob::cmd_get_blob,
     get_pds_info::cmd_get_pds_info,
     get_plc_history::cmd_get_plc_history,
@@ -87,6 +88,12 @@ async fn main() {
         "backupaccount" => cmd_backup_account(&arguments).await,
         "createsession" => cmd_create_session(&arguments).await,
         "deleteactivityformonth" => cmd_delete_activity_for_month(&arguments).await,
+        "ensurekemkey" => {
+            if let Err(error) = cmd_ensure_kem_key(&arguments) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
         "getblob" => cmd_get_blob(&arguments).await,
         "getpdsinfo" => cmd_get_pds_info(&arguments).await,
         "getplchistory" => cmd_get_plc_history(&arguments).await,
@@ -155,6 +162,7 @@ fn print_usage() {
     println!("  VerifyRepo             Verify the on-disk repo CAR file for an actor");
     println!("  InstallDb              Create PDS database schema");
     println!("  InstallConfig          Configure PDS server settings");
+    println!("  EnsureKemKey           Provision or show the account's public Spaces KEM key");
     println!("  ListConfigProperties   Print all stored PDS config properties, including secrets");
     println!("  RepairCommit           Re-sign repo commit after migration or format change");
     println!("  RunPds                 Run the PDS HTTP server");
@@ -213,6 +221,7 @@ fn print_usage() {
     println!("  rustproto /command GetLexiconSchema /schema my.bulletin.permissions");
     println!("  rustproto /command InstallDb /dataDir ./data");
     println!("  rustproto /command InstallConfig /dataDir ./data /listenScheme https /listenHost example.com /listenPort 443");
+    println!("  rustproto /command EnsureKemKey /dataDir ./data");
     println!("  rustproto /command ListConfigProperties /dataDir ./data");
     println!("  rustproto /command RunPds /dataDir ./data");
     println!("  rustproto /command ListPasskeys /dataDir ./data");
