@@ -47,8 +47,9 @@ AT Protocol's OAuth profile and permission vocabulary are described in the
 - **Refresh token:** a longer-lived, rotating credential used to obtain another
   access token without repeating the browser flow.
 - **Scope:** space-separated AT Protocol permission strings. `include:<nsid>`
-  permission-set references are expanded for display and token issuance when
-  their Lexicon can be resolved.
+  permission-set references are expanded for display and access-token
+  authorization when their Lexicon can be resolved. Token responses retain the
+  originally granted scope, including the `include:` references.
 
 ## The flow, step by step
 
@@ -112,7 +113,7 @@ response includes:
 
 - an access token that expires in one hour;
 - a refresh token that initially expires in 90 days;
-- the effective scope and the account DID (`sub`).
+- the originally granted scope and the account DID (`sub`).
 
 The access token is an HS256 JWT with type `at+jwt`. It includes the issuer,
 subject, audience, expiry, client ID, scope, and `cnf.jkt` (the DPoP key's JWK
@@ -137,6 +138,8 @@ To refresh, the client posts `grant_type=refresh_token` and its refresh token
 to `/oauth/token`, with a DPoP proof made by the same key. The server checks
 that key binding, rotates the refresh token, and issues another one-hour
 access token. The new refresh token expires in 30 days.
+The response retains the original granted scope; permission sets are re-resolved
+for the new access token.
 
 To revoke, the client posts the token to `/oauth/revoke`. In practice, the
 handler deletes a session by its refresh token; it does not revoke a JWT by
