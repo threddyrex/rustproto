@@ -16,6 +16,9 @@ the public `did:key` and never rotates an existing key. Do not rerun
 it contains the private key along with other secrets. `ListConfigProperties`
 also prints secrets and should be handled accordingly.
 
+From the repository, `bash/ensure_kem_key.sh [data-dir]` runs this command
+using `data/` by default.
+
 For a `did:web` hosted by this PDS, `/.well-known/did.json` publishes the
 public key as `#atproto_kem`. If your DID document is hosted elsewhere, add a
 `Multikey` verification method with that ID, your DID as `controller`, and the
