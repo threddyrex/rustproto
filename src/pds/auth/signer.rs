@@ -109,6 +109,60 @@ struct SpaceCredentialPayload {
     jti: String,
 }
 
+#[derive(Serialize)]
+struct SyncConfirmation<'a> {
+    kid: &'a str,
+}
+
+#[derive(Serialize)]
+struct SyncCredentialPayload<'a> {
+    iss: &'a str,
+    sub: &'a str,
+    cnf: SyncConfirmation<'a>,
+    iat: i64,
+    exp: i64,
+    jti: String,
+}
+
+/// Default lifetime of a current space sync credential, in seconds.
+pub const SYNC_CREDENTIAL_TTL_SECS: i64 = 600;
+
+/// Sign a current space sync credential bound to a P-256 did:key.
+pub fn sign_sync_credential(
+    private_key_multibase: &str,
+    authority: &str,
+    space_uri: &str,
+    credential_key: &str,
+) -> Result<String, SignerError> {
+    let space = crate::uri::SpaceUri::from_string(space_uri)
+        .ok_or_else(|| SignerError::EncodingError("Invalid space URI".to_string()))?;
+    if space.authority != authority {
+        return Err(SignerError::EncodingError("Space authority does not match issuer".to_string()));
+    }
+    crate::space::parse_p256_did_key(credential_key)
+        .map_err(|e| SignerError::InvalidKey(e.to_string()))?;
+    let signing_key = load_p256_signing_key(private_key_multibase)?;
+    let header = SpaceCredentialJwtHeader {
+        alg: "ES256",
+        typ: SPACE_CREDENTIAL_TYP,
+        kid: "#atproto",
+    };
+    let now = chrono::Utc::now().timestamp();
+    let payload = SyncCredentialPayload {
+        iss: authority,
+        sub: space_uri,
+        cnf: SyncConfirmation { kid: credential_key },
+        iat: now,
+        exp: now + SYNC_CREDENTIAL_TTL_SECS,
+        jti: uuid::Uuid::new_v4().to_string(),
+    };
+    let header_json = serde_json::to_string(&header)
+        .map_err(|e| SignerError::EncodingError(format!("Header serialization failed: {}", e)))?;
+    let payload_json = serde_json::to_string(&payload)
+        .map_err(|e| SignerError::EncodingError(format!("Payload serialization failed: {}", e)))?;
+    sign_es256_jwt(&signing_key, &header_json, &payload_json)
+}
+
 /// JWT payload for service auth tokens.
 #[derive(Serialize)]
 struct ServiceAuthPayload {
@@ -700,6 +754,34 @@ mod tests {
         pub_bytes.extend_from_slice(&verifying_key.to_sec1_bytes());
         let public_key = format!("z{}", bs58::encode(pub_bytes).into_string());
         assert!(verify_service_auth_token(&token, &public_key).unwrap());
+    }
+
+    #[test]
+    fn sync_credential_uses_current_key_binding() {
+        let signer = SigningKey::from_slice(&[0x42u8; 32]).unwrap();
+        let credential_signer = SigningKey::from_slice(&[0x24u8; 32]).unwrap();
+        let private_key = multibase_private_key(&signer);
+        let key = crate::space::p256_did_key(credential_signer.verifying_key());
+        let space = "at:space/did:plc:authority/my.bulletin.board/self";
+        let token = sign_sync_credential(&private_key, "did:plc:authority", space, &key).unwrap();
+        let parts: Vec<_> = token.split('.').collect();
+        let header = decode_jwt_part(parts[0]);
+        let claims = decode_jwt_part(parts[1]);
+        assert_eq!(header["typ"], SPACE_CREDENTIAL_TYP);
+        assert_eq!(header["kid"], "#atproto");
+        assert_eq!(claims["iss"], "did:plc:authority");
+        assert_eq!(claims["sub"], space);
+        assert_eq!(claims["cnf"]["kid"], key);
+        assert!(claims["cnf"].get("jkt").is_none());
+        assert!(claims.get("aud").is_none());
+        assert_eq!(claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(), 600);
+        assert!(!claims["jti"].as_str().unwrap().is_empty());
+        let mut public = vec![0x80u8, 0x24u8];
+        public.extend_from_slice(&signer.verifying_key().to_sec1_bytes());
+        assert!(verify_service_auth_token(&token, &format!("z{}", bs58::encode(public).into_string())).unwrap());
+        assert!(sign_sync_credential(&private_key, "did:plc:other", space, &key).is_err());
+        assert!(sign_sync_credential(&private_key, "did:plc:authority", space, "did:key:z123").is_err());
+        assert!(sign_sync_credential(&private_key, "did:plc:authority", "at://did:plc:authority/space/my.bulletin.board/self", &key).is_err());
     }
 
     #[test]
