@@ -1,9 +1,8 @@
 //! Shared plumbing for the `com.atproto.space.*` record repo endpoints:
 //! auth and parameter checks, error mapping, and JSON shapes.
 //!
-//! For now, reads are own-account only: the caller must be this PDS's account
-//! reading its own repo. Space credential reads (and their response MACs)
-//! arrive in a later step.
+//! Account-authenticated reads are limited to the caller's own repo.
+//! Space credential reads and their response MACs use `sync_read_auth`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -141,7 +140,7 @@ const MANAGED_POLICY: &str = "com.atproto.managedspace.policy";
 /// no other account. Member spaces expose independent `publicRead` and
 /// `publicWrite` flags. Managed spaces require the not-yet-implemented
 /// managing-app check.
-fn authorize_current_space_action(
+pub(super) fn authorize_current_space_action(
     state: &PdsState,
     space: &SpaceUri,
     caller_did: &str,

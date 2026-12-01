@@ -2,7 +2,7 @@
 //!
 //! Pages through a space repo's operation log in `(rev, idx)` order, with the
 //! repo's current commit. The cursor is `{rev}/{idx}` of the previous page's
-//! last op. Own-account reads only for now.
+//! last op.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -17,7 +17,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_sync_read;
 use crate::pds::server::PdsState;
+use crate::space::MacProfile;
 
 const ENDPOINT: &str = "com.atproto.space.listRepoOps";
 
@@ -50,8 +52,8 @@ pub async fn list_repo_ops(
     Query(query): Query<ListRepoOpsQuery>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+    let read =
+        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, MacProfile::Commit).await {
             Ok(v) => v,
             Err(response) => return response,
         };
@@ -73,7 +75,7 @@ pub async fn list_repo_ops(
     let (commit, ops) =
         match state
             .db
-            .list_space_repo_ops(&space.to_string(), &repo, since, cursor, limit)
+            .list_space_repo_ops(&read.space.to_string(), &read.repo, since, cursor, limit)
         {
             Ok(Some(page)) => page,
             Ok(None) => return repo_not_found(),
@@ -111,5 +113,5 @@ pub async fn list_repo_ops(
             body["cursor"] = json!(format!("{}/{}", last.rev, last.idx));
         }
     }
-    Json(body).into_response()
+    read.commit_response(Json(body).into_response(), &commit).unwrap_or_else(|response| response)
 }

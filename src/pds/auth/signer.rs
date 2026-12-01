@@ -52,7 +52,7 @@ struct DelegationPayload {
     iss: String,
     /// Subject - the target space URI (`at:space/{authority}/{type}/{skey}`).
     sub: String,
-    /// Audience - the space authority's space host (`{authority}#atproto_space_host`).
+    /// Audience - the space authority's PDS (`{authority}#atproto_pds`).
     aud: String,
     /// Issued at timestamp.
     iat: i64,
@@ -240,7 +240,7 @@ pub fn sign_service_auth_token(
 /// * `space_uri` - The target space URI (`sub` claim), in the form
 ///   `at:space/{authority}/{spaceType}/{skey}`.
 /// * `authority` - The space authority DID; the token's audience is
-///   `{authority}#atproto_space_host`.
+///   `{authority}#atproto_pds`.
 /// * `expires_in_seconds` - Token lifetime in seconds.
 ///
 /// # Returns
@@ -268,7 +268,7 @@ pub fn sign_delegation_token(
     let payload = DelegationPayload {
         iss: issuer.to_string(),
         sub: space_uri.to_string(),
-        aud: format!("{}#atproto_space_host", authority),
+        aud: format!("{}#atproto_pds", authority),
         iat: now,
         exp: now + expires_in_seconds,
         jti: uuid::Uuid::new_v4().to_string(),
@@ -674,7 +674,7 @@ mod tests {
         let claims = decode_jwt_part(parts[1]);
         assert_eq!(claims["iss"], "did:plc:user");
         assert_eq!(claims["sub"], space_uri);
-        assert_eq!(claims["aud"], "did:plc:authority#atproto_space_host");
+        assert_eq!(claims["aud"], "did:plc:authority#atproto_pds");
         assert!(claims["jti"].is_string());
         let iat = claims["iat"].as_i64().unwrap();
         let exp = claims["exp"].as_i64().unwrap();

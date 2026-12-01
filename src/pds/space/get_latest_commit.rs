@@ -1,7 +1,7 @@
 //! com.atproto.space.getLatestCommit endpoint.
 //!
 //! Returns a space repo's current commit (revision and set hash digest).
-//! Own-account reads only for now.
+//! Supports own-account and authenticated space credential reads.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,7 +16,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_sync_read;
 use crate::pds::server::PdsState;
+use crate::space::MacProfile;
 
 const ENDPOINT: &str = "com.atproto.space.getLatestCommit";
 
@@ -36,13 +38,13 @@ pub async fn get_latest_commit(
     Query(query): Query<GetLatestCommitQuery>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+    let read =
+        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, MacProfile::Commit).await {
             Ok(v) => v,
             Err(response) => return response,
         };
-    match state.db.get_space_repo_commit(&space.to_string(), &repo) {
-        Ok(Some(commit)) => Json(json!({ "commit": commit_json(&commit) })).into_response(),
+    match state.db.get_space_repo_commit(&read.space.to_string(), &read.repo) {
+        Ok(Some(commit)) => read.commit_response(Json(json!({ "commit": commit_json(&commit) })).into_response(), &commit).unwrap_or_else(|response| response),
         Ok(None) => repo_not_found(),
         Err(e) => db_error_response(&state, ENDPOINT, e),
     }

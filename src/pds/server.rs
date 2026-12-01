@@ -123,13 +123,16 @@ impl PdsRunner {
             .log
             .info(&format!("Listening on {}", bind_addr));
 
+        let sync_worker = tokio::spawn(space::run_sync_notifications(self.state.clone()));
         // Run the server with ConnectInfo to capture client socket addresses
-        axum::serve(
+        let result = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
             .await
-            .map_err(|e| PdsRunnerError::IoError(format!("Server error: {}", e)))?;
+            .map_err(|e| PdsRunnerError::IoError(format!("Server error: {}", e)));
+        sync_worker.abort();
+        result?;
 
         Ok(())
     }
@@ -140,7 +143,13 @@ impl PdsRunner {
         let cors = CorsLayer::new()
             .allow_origin(Any)
             .allow_methods(Any)
-            .allow_headers(Any);
+            .allow_headers(Any)
+            .expose_headers([
+                axum::http::header::HeaderName::from_static("atproto-space-commit"),
+                axum::http::header::HeaderName::from_static("atproto-space-record"),
+                axum::http::header::HeaderName::from_static("signature-input"),
+                axum::http::header::HeaderName::from_static("signature"),
+            ]);
 
         // =================================================================
         // XRPC ROUTES - AT Protocol XRPC endpoints.
@@ -192,6 +201,12 @@ impl PdsRunner {
             .route("/xrpc/com.atproto.space.createSpace", axum::routing::post(space::create_current_space))
             .route("/xrpc/com.atproto.space.getSpace", axum::routing::get(space::get_current_space))
             .route("/xrpc/com.atproto.space.getDelegationToken", axum::routing::get(space::get_delegation_token))
+            .route("/xrpc/com.atproto.space.authorizeSpaceSync", axum::routing::post(space::authorize_space_sync))
+            .route("/xrpc/com.atproto.space.notifyRepoUpdate", axum::routing::post(space::notify_repo_update))
+            .route("/xrpc/com.atproto.space.listWriters", axum::routing::get(space::list_writers))
+            .route("/xrpc/com.atproto.space.removeWriter", axum::routing::post(space::remove_writer))
+            .route("/xrpc/com.atproto.space.deleteSpace", axum::routing::post(space::delete_current_space))
+            .route("/xrpc/com.atproto.space.notifyCredentialsRevoked", axum::routing::post(space::notify_credentials_revoked))
             .route("/xrpc/com.atproto.space.getSpaceCredential", axum::routing::post(space::get_space_credential))
             .route("/xrpc/com.atproto.space.createRecord", axum::routing::post(space::create_space_record))
             .route("/xrpc/com.atproto.space.putRecord", axum::routing::post(space::put_space_record))
@@ -207,6 +222,8 @@ impl PdsRunner {
             .route("/xrpc/com.atproto.space.listBlobs", axum::routing::get(space::list_space_blobs))
             .route("/xrpc/com.atproto.space.registerNotify", axum::routing::post(space::register_notify))
             .route("/xrpc/com.atproto.space.unregisterNotify", axum::routing::post(space::unregister_notify))
+            .route("/xrpc/com.atproto.memberspace.putMembers", axum::routing::post(space::put_members))
+            .route("/xrpc/com.atproto.memberspace.removeMembers", axum::routing::post(space::remove_members))
             // Simplespace management
             .route("/xrpc/com.atproto.simplespace.createSpace", axum::routing::post(space::create_space))
             .route("/xrpc/com.atproto.simplespace.getSpace", axum::routing::get(space::get_space))
