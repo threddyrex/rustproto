@@ -29,14 +29,14 @@ use crate::uri::{SpaceUri, is_valid_did};
 
 /// Collections that survive `clearRecords` in the space authority's own repo
 /// (system-published space configuration).
-pub const PUBLISHED_COLLECTIONS: &[&str] = &[
-    "com.atproto.space.policy",
-    "com.atproto.memberspace.member",
-];
+pub const PUBLISHED_COLLECTIONS: &[&str] =
+    &["com.atproto.space.policy", "com.atproto.memberspace.member"];
 
 pub fn reject_published_collection(collection: &str) -> Result<(), Response> {
     if PUBLISHED_COLLECTIONS.contains(&collection) {
-        return Err(bad_request("Space configuration records cannot be written directly"));
+        return Err(bad_request(
+            "Space configuration records cannot be written directly",
+        ));
     }
     Ok(())
 }
@@ -131,10 +131,21 @@ pub fn parse_space(space: &Option<String>) -> Result<SpaceUri, Response> {
         .ok_or_else(|| bad_request(&format!("Invalid space uri: {}", space)))
 }
 
-/// Legacy repo and credential handlers do not enforce current space permissions.
-pub fn reject_current_space_on_legacy_handler(
+const PERSONAL_POLICY: &str = "com.atproto.personalspace.policy";
+const MEMBER_POLICY: &str = "com.atproto.memberspace.policy";
+const MANAGED_POLICY: &str = "com.atproto.managedspace.policy";
+
+/// Enforce the baseline read/write decisions for current-alpha spaces.
+///
+/// The authority's account always has read/write access. Personal spaces admit
+/// no other account. Member spaces expose independent `publicRead` and
+/// `publicWrite` flags. Managed spaces require the not-yet-implemented
+/// managing-app check.
+fn authorize_current_space_action(
     state: &PdsState,
     space: &SpaceUri,
+    caller_did: &str,
+    write: bool,
 ) -> Result<(), Response> {
     let stored = match state.db.get_space(&space.to_string()) {
         Ok(space) => space,
@@ -143,19 +154,58 @@ pub fn reject_current_space_on_legacy_handler(
     };
     let policy: Value = serde_json::from_str(&stored.policy_json).map_err(|error| {
         state.log.error(&format!("[SPACE] corrupt policy: {error}"));
-        xrpc_error(StatusCode::INTERNAL_SERVER_ERROR, "InternalServerError", "Stored policy is corrupt")
+        xrpc_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "InternalServerError",
+            "Stored policy is corrupt",
+        )
     })?;
-    if matches!(
-        policy.get("$type").and_then(Value::as_str),
-        Some("com.atproto.personalspace.policy" | "com.atproto.memberspace.policy" | "com.atproto.managedspace.policy")
-    ) {
-        return Err(xrpc_error(
+    let owner_did = state.db.get_config_property("UserDid").ok();
+    if owner_did
+        .as_deref()
+        .is_some_and(|owner| caller_did == owner)
+        && caller_did == space.authority
+    {
+        return Ok(());
+    }
+    match policy.get("$type").and_then(Value::as_str) {
+        Some(PERSONAL_POLICY) => Err(xrpc_error(
+            StatusCode::FORBIDDEN,
+            "NotAuthorized",
+            "This personal space is only writable by and readable by its authority",
+        )),
+        Some(MEMBER_POLICY) => {
+            let allowed = if write {
+                policy.get("publicWrite").and_then(Value::as_bool) == Some(true)
+            } else {
+                policy.get("publicRead").and_then(Value::as_bool) == Some(true)
+            };
+            if allowed {
+                Ok(())
+            } else {
+                Err(xrpc_error(
+                    StatusCode::FORBIDDEN,
+                    "NotAuthorized",
+                    if write {
+                        "The space policy does not allow public writes"
+                    } else {
+                        "The space policy does not allow public reads"
+                    },
+                ))
+            }
+        }
+        Some(MANAGED_POLICY) => Err(xrpc_error(
             StatusCode::NOT_IMPLEMENTED,
             "MethodNotImplemented",
-            "Current space policy authorization is not implemented for this method",
-        ));
+            "Managed space authorization is not implemented for this method",
+        )),
+        Some(_) => Ok(()),
+        None => Err(xrpc_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "InternalServerError",
+            "Stored policy is corrupt",
+        )),
     }
-    Ok(())
 }
 
 /// Return the requested page size, defaulting and enforcing `1..=max`.
@@ -200,7 +250,13 @@ pub fn authorize_writer(
         return Err(auth_failure_response(&auth));
     }
     let space = parse_space(space)?;
-    reject_current_space_on_legacy_handler(state, &space)?;
+    let caller_did = auth.user_did.as_deref().ok_or_else(|| {
+        xrpc_error(
+            StatusCode::UNAUTHORIZED,
+            "InvalidToken",
+            "Token has no subject",
+        )
+    })?;
     let repo = required(repo, "repo")?;
     let did = this_account_did(state)?;
     if repo != did {
@@ -210,6 +266,7 @@ pub fn authorize_writer(
             "repo does not match the authenticated user",
         ));
     }
+    authorize_current_space_action(state, &space, caller_did, true)?;
     Ok((space, did))
 }
 
@@ -230,9 +287,13 @@ pub fn authorize_reader(
         return Err(auth_failure_response(&auth));
     }
     let space = parse_space(space)?;
-    if auth.auth_type == Some(AuthType::Oauth) {
-        reject_current_space_on_legacy_handler(state, &space)?;
-    }
+    let caller_did = auth.user_did.as_deref().ok_or_else(|| {
+        xrpc_error(
+            StatusCode::UNAUTHORIZED,
+            "InvalidToken",
+            "Token has no subject",
+        )
+    })?;
     let repo = required(repo, "repo")?;
     if !is_valid_did(repo) {
         return Err(bad_request(&format!("Invalid repo DID: {}", repo)));
@@ -241,6 +302,7 @@ pub fn authorize_reader(
     if repo != did {
         return Err(repo_not_found());
     }
+    authorize_current_space_action(state, &space, caller_did, false)?;
     Ok((space, did))
 }
 

@@ -27,11 +27,11 @@ use serde_json::Value;
 
 use crate::pds::db::StatisticKey;
 use crate::pds::server::PdsState;
-use crate::uri::{SpaceUri};
+use crate::uri::SpaceUri;
 
-use crate::pds::auth::{auth_failure_response, check_user_auth, AuthType};
+use crate::pds::auth::{AuthType, auth_failure_response, check_user_auth};
 use crate::pds::space::{is_spaces_enabled, spaces_disabled_response};
-use crate::pds::xrpc::{get_caller_info};
+use crate::pds::xrpc::get_caller_info;
 
 /// Query parameters for getSpace.
 #[derive(Deserialize)]
@@ -58,7 +58,6 @@ pub struct GetSpaceError {
     error: String,
     message: String,
 }
-
 
 fn error_response(status: StatusCode, error: &str, message: &str) -> Response {
     (
@@ -169,9 +168,6 @@ pub async fn get_space(
                 "InvalidToken",
                 "Space credential does not grant access to the requested space",
             );
-        }
-        if let Err(response) = super::repo_common::reject_current_space_on_legacy_handler(&state, &space_uri) {
-            return response;
         }
     }
 

@@ -26,27 +26,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::pds::auth::{
-    sign_service_auth_token, sign_space_credential, verify_service_auth_token,
-    DELEGATION_TOKEN_TYP, SPACE_CREDENTIAL_TTL_SECS,
+    DELEGATION_TOKEN_TYP, SPACE_CREDENTIAL_TTL_SECS, sign_service_auth_token,
+    sign_space_credential, verify_service_auth_token,
 };
-use crate::pds::db::{
-    PdsDbError, StatisticKey,
-};
+use crate::pds::db::{PdsDbError, StatisticKey};
 use crate::pds::oauth::{get_hostname, validate_dpop};
 use crate::pds::server::PdsState;
-use crate::uri::{SpaceUri};
-use crate::ws::{DEFAULT_APP_VIEW_HOST_NAME};
+use crate::uri::SpaceUri;
+use crate::ws::DEFAULT_APP_VIEW_HOST_NAME;
 
-use crate::pds::xrpc::is_valid_outbound_url;
-use crate::pds::auth::{extract_atproto_public_key};
+use crate::pds::auth::extract_atproto_public_key;
 use crate::pds::space::{is_spaces_enabled, spaces_disabled_response};
-use crate::pds::xrpc::{get_caller_info};
+use crate::pds::xrpc::get_caller_info;
+use crate::pds::xrpc::is_valid_outbound_url;
 
 /// Known `policy` union variants (user-access policy), mirroring
 /// `com.atproto.simplespace.createSpace`.
 const POLICY_PUBLIC: &str = "com.atproto.simplespace.defs#publicPolicy";
 const POLICY_MEMBER_LIST: &str = "com.atproto.simplespace.defs#memberListPolicy";
 const POLICY_MANAGING_APP: &str = "com.atproto.simplespace.defs#managingAppPolicy";
+const POLICY_PERSONAL: &str = "com.atproto.personalspace.policy";
+const POLICY_CURRENT_MEMBER: &str = "com.atproto.memberspace.policy";
+const POLICY_CURRENT_MANAGED: &str = "com.atproto.managedspace.policy";
 
 /// Lexicon method the authority calls on a space's managing app to ask whether
 /// a user is authorized, under `managingAppPolicy`.
@@ -243,21 +244,13 @@ pub async fn get_space_credential(
     // (resolved from their DID document), not this authority's key, so a user
     // hosted elsewhere can delegate access to this authority's space. Returns
     // the delegating user's DID.
-    let delegating_did =
-        match verify_delegation_token(&state, &delegation_token, &space_uri).await {
-            Ok(did) => did,
-            Err(message) => {
-                return error_response(
-                    StatusCode::BAD_REQUEST,
-                    "InvalidDelegationToken",
-                    &message,
-                );
-            }
-        };
-    if let Err(response) = super::repo_common::reject_current_space_on_legacy_handler(&state, &space_uri) {
-        return response;
-    }
-
+    let delegating_did = match verify_delegation_token(&state, &delegation_token, &space_uri).await
+    {
+        Ok(did) => did,
+        Err(message) => {
+            return error_response(StatusCode::BAD_REQUEST, "InvalidDelegationToken", &message);
+        }
+    };
     // The user-to-app delegation is proven. Authorize the delegating user
     // against the space's user-access policy. Personal-data spaces anchored on
     // this account's own DID (owner == delegating user) are authorized by
@@ -343,14 +336,20 @@ async fn verify_delegation_token(
     // Payload: validate the delegation claims.
     let payload = decode_jwt_segment(parts[1]).ok_or("Invalid delegation token payload")?;
 
-    let sub = payload.get("sub").and_then(|v| v.as_str()).unwrap_or_default();
+    let sub = payload
+        .get("sub")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     if sub != space_uri.to_string() {
         return Err("Delegation token subject does not match the requested space".to_string());
     }
 
     // The audience is the space host of this authority.
     let expected_aud = format!("{}#atproto_space_host", space_uri.authority);
-    let aud = payload.get("aud").and_then(|v| v.as_str()).unwrap_or_default();
+    let aud = payload
+        .get("aud")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     if aud != expected_aud {
         return Err("Delegation token audience does not match this space host".to_string());
     }
@@ -360,7 +359,10 @@ async fn verify_delegation_token(
     // It must be a DID: the value later drives the local-key fast path and the
     // owner short-circuit (`delegating_did == owner_did`), so a degenerate or
     // empty issuer must never flow through.
-    let issuer = payload.get("iss").and_then(|v| v.as_str()).unwrap_or_default();
+    let issuer = payload
+        .get("iss")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     if !issuer.starts_with("did:") {
         return Err("Delegation token issuer must be a DID".to_string());
     }
@@ -386,10 +388,7 @@ async fn verify_delegation_token(
 ///
 /// When `issuer` is this account, the locally configured key is returned
 /// directly; otherwise the issuer's DID document is resolved to extract it.
-async fn resolve_issuer_public_key(
-    state: &Arc<PdsState>,
-    issuer: &str,
-) -> Result<String, String> {
+async fn resolve_issuer_public_key(state: &Arc<PdsState>, issuer: &str) -> Result<String, String> {
     if let Ok(user_did) = state.db.get_config_property("UserDid") {
         if !user_did.is_empty() && issuer == user_did {
             return state
@@ -409,9 +408,7 @@ async fn resolve_issuer_public_key(
         .await
         .ok()
         .and_then(|info| info.did_doc)
-        .ok_or_else(|| {
-            format!("Failed to resolve DID document for issuer '{}'", issuer)
-        })?;
+        .ok_or_else(|| format!("Failed to resolve DID document for issuer '{}'", issuer))?;
 
     extract_atproto_public_key(&did_doc).ok_or_else(|| {
         format!(
@@ -454,10 +451,9 @@ async fn authorize_user_for_space(
             ));
         }
         Err(e) => {
-            state.log.error(&format!(
-                "[SPACE] [CREDENTIAL] Failed to load space: {}",
-                e
-            ));
+            state
+                .log
+                .error(&format!("[SPACE] [CREDENTIAL] Failed to load space: {}", e));
             return Err(error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "ServerError",
@@ -467,10 +463,9 @@ async fn authorize_user_for_space(
     };
 
     let policy: Value = serde_json::from_str(&space.policy_json).map_err(|e| {
-        state.log.error(&format!(
-            "[SPACE] [CREDENTIAL] Corrupt policy json: {}",
-            e
-        ));
+        state
+            .log
+            .error(&format!("[SPACE] [CREDENTIAL] Corrupt policy json: {}", e));
         error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "ServerError",
@@ -480,9 +475,11 @@ async fn authorize_user_for_space(
 
     match evaluate_user_policy(&policy, delegating_did) {
         PolicyDecision::Allow => Ok(()),
-        PolicyDecision::Deny(message) => {
-            Err(error_response(StatusCode::FORBIDDEN, "NotAuthorized", &message))
-        }
+        PolicyDecision::Deny(message) => Err(error_response(
+            StatusCode::FORBIDDEN,
+            "NotAuthorized",
+            &message,
+        )),
         PolicyDecision::AskManagingApp(managing_app) => {
             // Defer the decision to the space's managing app. The requesting
             // client (attested `client_id`) is not yet verified here, so it is
@@ -537,6 +534,24 @@ fn evaluate_user_policy(policy: &Value, delegating_did: &str) -> PolicyDecision 
         .and_then(Value::as_str)
         .unwrap_or_default();
     match ty {
+        POLICY_PERSONAL => PolicyDecision::Deny(
+            "Only the personal space authority may access this space".to_string(),
+        ),
+        POLICY_CURRENT_MEMBER => {
+            if policy.get("publicRead").and_then(Value::as_bool) == Some(true) {
+                PolicyDecision::Allow
+            } else {
+                PolicyDecision::Deny(
+                    "The member space policy does not allow public reads".to_string(),
+                )
+            }
+        }
+        POLICY_CURRENT_MANAGED => match policy.get("managingApp").and_then(Value::as_str) {
+            Some(app) if !app.is_empty() => PolicyDecision::AskManagingApp(app.to_string()),
+            _ => PolicyDecision::Deny(
+                "managedspace policy is missing a managingApp identifier".to_string(),
+            ),
+        },
         // Open to any authenticated user.
         POLICY_PUBLIC => PolicyDecision::Allow,
         // Admit users named in the policy's `members` list. A space with no
@@ -609,15 +624,19 @@ async fn check_managing_app_access(
         .await
         .ok()
         .and_then(|info| info.did_doc)
-        .ok_or_else(|| format!("Failed to resolve DID document for managing app '{}'", app_did))?;
-
-    let service_endpoint = space_service_endpoint(&did_doc, service_fragment)
         .ok_or_else(|| {
             format!(
-                "No '{}' service endpoint in DID document for '{}'",
-                service_fragment, app_did
+                "Failed to resolve DID document for managing app '{}'",
+                app_did
             )
         })?;
+
+    let service_endpoint = space_service_endpoint(&did_doc, service_fragment).ok_or_else(|| {
+        format!(
+            "No '{}' service endpoint in DID document for '{}'",
+            service_fragment, app_did
+        )
+    })?;
 
     // SSRF protection: reject internal / malformed endpoints.
     if !is_valid_outbound_url(&service_endpoint) {
@@ -706,10 +725,7 @@ async fn check_managing_app_access(
     ));
 
     if !status.is_success() {
-        return Err(format!(
-            "Managing app returned status {}",
-            status.as_u16()
-        ));
+        return Err(format!("Managing app returned status {}", status.as_u16()));
     }
 
     let body: Value = serde_json::from_str(&body_text)
@@ -744,7 +760,10 @@ fn space_service_endpoint(did_doc: &str, fragment: &str) -> Option<String> {
 
     let suffix = format!("#{}", fragment);
     for service in services {
-        let id = service.get("id").and_then(Value::as_str).unwrap_or_default();
+        let id = service
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if id.ends_with(&suffix) {
             if let Some(endpoint) = service.get("serviceEndpoint").and_then(Value::as_str) {
                 return Some(endpoint.to_string());
@@ -758,7 +777,6 @@ fn space_service_endpoint(did_doc: &str, fragment: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn extracts_token_from_dpop_and_bearer_schemes() {
