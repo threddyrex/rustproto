@@ -1,4 +1,5 @@
 //! Current-alpha space creation and authority-only policy lookup.
+//! Missing OAuth grants return 403 `ScopeMissingError` with the required scope.
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -133,25 +134,62 @@ pub(super) fn authorize(
     space: &SpaceUri,
     operation: SpaceOperation<'_>,
 ) -> Result<(), Response> {
-    if space.authority != auth.did {
-        return Err(xrpc_error(
-            StatusCode::BAD_REQUEST,
-            "NotAuthorized",
-            "Not the space authority",
-        ));
-    }
     if let Some(scope) = &auth.oauth_scope {
         if !scope
             .split_whitespace()
             .filter_map(SpacePermission::parse)
             .any(|p| p.allows(space, &auth.did, operation, None))
         {
+            let mut params = url::form_urlencoded::Serializer::new(String::new());
+            params
+                .append_pair("authority", &space.authority)
+                .append_pair("skey", &space.skey);
+            match operation {
+                SpaceOperation::Read => {
+                    params.append_pair("action", "read");
+                }
+                SpaceOperation::ReadSelf => {
+                    params.append_pair("action", "read_self");
+                }
+                SpaceOperation::Create(collection)
+                | SpaceOperation::Update(collection)
+                | SpaceOperation::Delete(collection) => {
+                    let action = match operation {
+                        SpaceOperation::Create(_) => "create",
+                        SpaceOperation::Update(_) => "update",
+                        _ => "delete",
+                    };
+                    params
+                        .append_pair("collection", collection)
+                        .append_pair("action", action);
+                }
+                SpaceOperation::ManageCreate
+                | SpaceOperation::ManageUpdate
+                | SpaceOperation::ManageDelete => {
+                    let manage = match operation {
+                        SpaceOperation::ManageCreate => "create",
+                        SpaceOperation::ManageUpdate => "update",
+                        _ => "delete",
+                    };
+                    params
+                        .append_pair("action", "read_self")
+                        .append_pair("manage", manage);
+                }
+            }
+            let required_scope = format!("space:{}?{}", space.space_type, params.finish());
             return Err(xrpc_error(
                 StatusCode::FORBIDDEN,
-                "InsufficientScope",
-                "OAuth token does not grant the required space permission",
+                "ScopeMissingError",
+                &format!("Missing required scope \"{required_scope}\""),
             ));
         }
+    }
+    if space.authority != auth.did {
+        return Err(xrpc_error(
+            StatusCode::BAD_REQUEST,
+            "NotAuthorized",
+            "Not the space authority",
+        ));
     }
     Ok(())
 }
@@ -682,6 +720,13 @@ mod tests {
         let response =
             create_current_space(State(state.clone()), addr(), headers, Json(request())).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            body(response).await,
+            json!({
+                "error": "ScopeMissingError",
+                "message": "Missing required scope \"space:space.priiv.posts?authority=did%3Aexample%3Aalice&skey=followers&action=read_self&manage=create\""
+            })
+        );
         let headers = oauth_headers(
             &state,
             "POST",
@@ -707,6 +752,13 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            body(response).await,
+            json!({
+                "error": "ScopeMissingError",
+                "message": "Missing required scope \"space:space.priiv.posts?authority=did%3Aexample%3Aalice&skey=followers&action=read_self\""
+            })
+        );
         let headers = oauth_headers(
             &state,
             "GET",
@@ -723,6 +775,36 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn oauth_scope_errors_precede_lookup_and_authority_checks() {
+        for (authority, scope, status, error) in [
+            ("alice", "atproto repo:*", StatusCode::FORBIDDEN, "ScopeMissingError"),
+            ("bob", "atproto repo:*", StatusCode::FORBIDDEN, "ScopeMissingError"),
+            (
+                "bob",
+                "space:space.priiv.posts?authority=*&action=read_self",
+                StatusCode::BAD_REQUEST,
+                "NotAuthorized",
+            ),
+        ] {
+            let (_dir, state, _) = setup();
+            let headers = oauth_headers(&state, "GET", GET, scope);
+            let response = get_current_space(
+                State(state),
+                addr(),
+                headers,
+                Query(GetParams {
+                    space: format!(
+                        "at:space/did:example:{authority}/space.priiv.posts/followers"
+                    ),
+                }),
+            )
+            .await;
+            assert_eq!(response.status(), status);
+            assert_eq!(body(response).await["error"], error);
+        }
     }
 
     #[tokio::test]
