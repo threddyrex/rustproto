@@ -144,7 +144,10 @@ for the new access token.
 To revoke, the client posts the token to `/oauth/revoke`. In practice, the
 handler deletes a session by its refresh token; it does not revoke a JWT by
 itself. API authentication also requires a valid session, so deleting the
-session makes its access token unusable.
+session makes its access token unusable. Revocation logs include a token
+fingerprint and `matched_session`, which can be compared with the refresh-token
+fingerprint logged at issuance. An unknown token still returns success; a
+database failure returns an error.
 
 ## Endpoints
 

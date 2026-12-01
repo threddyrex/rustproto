@@ -66,7 +66,7 @@ pub struct GetRecordError {
 ///
 /// * `200 OK` with the record
 /// * `400 Bad Request` if parameters are invalid
-/// * `404 Not Found` if the record doesn't exist
+/// * `400 Bad Request` with `RecordNotFound` if the local record doesn't exist
 pub async fn get_record(
     State(state): State<Arc<PdsState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -207,9 +207,9 @@ pub async fn get_record(
 
     if !record_exists {
         return (
-            StatusCode::NOT_FOUND,
+            StatusCode::BAD_REQUEST,
             Json(GetRecordError {
-                error: "NotFound".to_string(),
+                error: "RecordNotFound".to_string(),
                 message: "Error: Record not found.".to_string(),
             }),
         )
@@ -272,4 +272,43 @@ pub async fn get_record(
         }),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::LazyLock;
+
+    use crate::fs::LocalFileSystem;
+    use crate::log::Logger;
+    use crate::pds::db::PdsDb;
+    use crate::pds::installer::Installer;
+
+    #[tokio::test]
+    async fn missing_local_record_returns_lexicon_error() {
+        static LOG: LazyLock<Logger> = LazyLock::new(Logger::default_logger);
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &LOG, false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        db.set_config_property("UserDid", "did:example:alice").unwrap();
+        db.set_config_property("UserHandle", "alice.example").unwrap();
+        let state = Arc::new(PdsState { log: &LOG, lfs, db });
+        let response = get_record(
+            State(state),
+            ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+            HeaderMap::new(),
+            Query(GetRecordQuery {
+                repo: Some("did:example:alice".to_string()),
+                collection: Some("space.priiv.profile".to_string()),
+                rkey: Some("self".to_string()),
+                cid: None,
+            }),
+        ).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "RecordNotFound");
+    }
 }
