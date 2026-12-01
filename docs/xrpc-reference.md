@@ -61,6 +61,17 @@ Quick reference for all XRPC endpoints supported by rustproto.
 | `/xrpc/com.atproto.sync.getRepoStatus` | GET | Returns the sync status of a repo (active, deactivated, taken down). |
 | `/xrpc/com.atproto.sync.subscribeRepos` | WebSocket | Real-time firehose of repo commits. Used by relays and other downstream consumers. |
 
+### Space sync (experimental)
+
+`com.atproto.space.authorizeSpaceSync` issues credentials for personal, member,
+and managed policies, verifies client attestations, and enforces member access.
+Credential-authenticated commit, repo, operation, and record reads return
+response MACs; record and blob listings and blob downloads also accept space
+credentials. Writer updates are sequenced and exposed through `listWriters`;
+confirmed notification registrations receive updates and durable
+expiry/deletion notices. Interoperability with a separate reference PDS and
+syncer has not yet been verified.
+
 ## 7. App.Bsky (User Preferences)
 
 | Endpoint | Method | Description |

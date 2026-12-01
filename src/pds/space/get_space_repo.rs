@@ -1,8 +1,7 @@
 //! com.atproto.space.getRepo endpoint.
 //!
 //! Exports a space repo as a STAR archive (`application/vnd.dasl.star`): the
-//! commit followed by every record in path order. Own-account reads only for
-//! now; the commit MAC arrives with space credential reads.
+//! commit followed by every record in path order.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,8 +15,9 @@ use axum::{
 use serde::Deserialize;
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_sync_read;
 use crate::pds::server::PdsState;
-use crate::space::write_repo_star;
+use crate::space::{write_repo_star, MacProfile};
 
 const ENDPOINT: &str = "com.atproto.space.getRepo";
 
@@ -37,12 +37,12 @@ pub async fn get_space_repo(
     Query(query): Query<GetSpaceRepoQuery>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+    let read =
+        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, MacProfile::Commit).await {
             Ok(v) => v,
             Err(response) => return response,
         };
-    let (commit, records) = match state.db.get_space_repo_export(&space.to_string(), &repo) {
+    let (commit, records) = match state.db.get_space_repo_export(&read.space.to_string(), &read.repo) {
         Ok(Some(export)) => export,
         Ok(None) => return repo_not_found(),
         Err(e) => return db_error_response(&state, ENDPOINT, e),
@@ -61,10 +61,11 @@ pub async fn get_space_repo(
             );
         }
     };
-    Response::builder()
+    let response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/vnd.dasl.star")
         .header(header::CONTENT_LENGTH, bytes.len().to_string())
         .body(Body::from(bytes))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    read.commit_response(response, &commit).unwrap_or_else(|response| response)
 }

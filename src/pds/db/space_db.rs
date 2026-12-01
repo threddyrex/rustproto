@@ -190,10 +190,16 @@ fn decode_tid(tid: &str) -> Option<u64> {
     if tid.len() != 13 {
         return None;
     }
+
     tid.bytes().try_fold(0u64, |acc, c| {
         let digit = TID_ALPHABET.iter().position(|&a| a == c)? as u64;
         acc.checked_mul(32)?.checked_add(digit)
     })
+}
+
+pub fn space_rev_timestamp_micros(tid: &str) -> Option<u64> {
+    let value = decode_tid(tid)?;
+    (value <= (u64::MAX >> 1)).then_some(value >> 10)
 }
 
 fn encode_tid(mut value: u64) -> String {
@@ -340,6 +346,73 @@ fn is_private_space_blob_conn(conn: &Connection, cid: &str) -> Result<bool, PdsD
 
 impl PdsDb {
 
+    /// Atomically change the member list and, when enabled, its published records.
+    pub fn change_space_members(
+        &self,
+        space: &SpaceUri,
+        members: &[(String, Option<(bool, bool)>)],
+    ) -> Result<(), PdsDbError> {
+        let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.get_space_write_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::space_sync_db::create_sync_tables(&tx)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS SpaceMember (
+            Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
+            PRIMARY KEY (Space, Did)
+        );")?;
+        let uri = space.to_string();
+        let policy: String = tx.query_row("SELECT PolicyJson FROM Space WHERE Uri = ?1", [&uri], |r| r.get(0))
+            .optional()?.ok_or_else(|| PdsDbError::SpaceNotFound(uri.clone()))?;
+        let policy: serde_json::Value = serde_json::from_str(&policy).map_err(|e| invalid(format!("Invalid stored policy: {e}")))?;
+        if policy["$type"].as_str() != Some("com.atproto.memberspace.policy") {
+            return Err(PdsDbError::SpacePolicyMismatch);
+        }
+        let publish = policy["publishMembers"].as_bool().unwrap_or(false);
+        let mut writes = Vec::new();
+        for (did, access) in members {
+            match access {
+                Some((read, write)) => {
+                    tx.execute("INSERT INTO SpaceMember (Space, Did, CanRead, CanWrite) VALUES (?1, ?2, ?3, ?4)
+                        ON CONFLICT(Space, Did) DO UPDATE SET CanRead=excluded.CanRead, CanWrite=excluded.CanWrite",
+                        params![uri, did, read, write])?;
+                    if !write {
+                        super::space_sync_db::remove_writer_tx(&tx, &uri, did)?;
+                    }
+                    if publish {
+                        let record = crate::pds::user_repo::parse_json_to_dag_cbor(&serde_json::json!({
+                            "$type": "com.atproto.memberspace.member", "read": read, "write": write
+                        })).map_err(|e| invalid(format!("Invalid member record: {e}")))?;
+                        writes.push(prepare_write(SpaceWrite::Put { collection: "com.atproto.memberspace.member".into(), rkey: did.replace("%3A", ":"), record })?);
+                    }
+                }
+                None => {
+                    let removed = tx.execute("DELETE FROM SpaceMember WHERE Space = ?1 AND Did = ?2", params![uri, did])?;
+                    if removed > 0 {
+                        super::space_sync_db::remove_writer_tx(&tx, &uri, did)?;
+                    }
+                    if removed > 0 && publish {
+                        writes.push(prepare_write(SpaceWrite::DeleteIfExists { collection: "com.atproto.memberspace.member".into(), rkey: did.replace("%3A", ":") })?);
+                    }
+                }
+            }
+        }
+        if !writes.is_empty() {
+            Self::apply_prepared_space_writes(&tx, space, &space.authority, writes)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn space_member_can_read(&self, space: &str, did: &str) -> Result<bool, PdsDbError> {
+        let conn = self.get_connection()?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS SpaceMember (
+            Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
+            PRIMARY KEY (Space, Did)
+        );")?;
+        Ok(conn.query_row("SELECT CanRead FROM SpaceMember WHERE Space = ?1 AND Did = ?2",
+            params![space, did], |r| r.get::<_, bool>(0)).optional()?.unwrap_or(false))
+    }
 
     // =========================================================================
     // SPACE
@@ -410,6 +483,7 @@ impl PdsDb {
         let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut conn = self.get_space_write_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::space_sync_db::create_sync_tables(&tx)?;
         let inserted = tx.execute(
             "INSERT INTO Space (Uri, OwnerDid, SpaceType, Skey, PolicyJson, AppAccessJson, CreatedDate)
              VALUES (?1, ?2, ?3, ?4, ?5, '{}', ?6) ON CONFLICT(Uri) DO NOTHING",
@@ -418,6 +492,8 @@ impl PdsDb {
         if inserted == 0 {
             return Err(PdsDbError::SpaceAlreadyExists(uri));
         }
+        tx.execute("DELETE FROM SpaceSyncDeleted WHERE Space=?1", [&uri])?;
+        tx.execute("DELETE FROM SpaceSyncDelivery WHERE Space=?1 AND Kind='deleted'", [&uri])?;
         if let Some(write) = prepared {
             Self::apply_prepared_space_writes(&tx, space, &space.authority, vec![write])?;
         }
@@ -1261,11 +1337,18 @@ impl PdsDb {
         repo: &str,
         repo_rev: &str,
     ) -> Result<(), PdsDbError> {
-        let conn = self.get_space_write_connection()?;
-        conn.execute(
+        let mut conn = self.get_space_write_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::space_sync_db::create_sync_tables(&tx)?;
+        tx.execute(
             "DELETE FROM SpaceRepoNotice WHERE Space = ?1 AND Repo = ?2 AND RepoRev = ?3",
             params![space, repo, repo_rev],
         )?;
+        tx.execute(
+            "DELETE FROM SpaceRepoNoticeRetry WHERE Space = ?1 AND Repo = ?2 AND RepoRev = ?3",
+            params![space, repo, repo_rev],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 }

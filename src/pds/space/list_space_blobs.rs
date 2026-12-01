@@ -1,8 +1,7 @@
 //! com.atproto.space.listBlobs endpoint.
 //!
 //! Lists the CIDs of blobs referenced by a space repo's current records, in
-//! ascending order. The cursor is the previous page's last CID. Own-account
-//! reads only for now.
+//! ascending order. The cursor is the previous page's last CID.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -17,6 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_repo_read;
 use crate::pds::server::PdsState;
 
 const ENDPOINT: &str = "com.atproto.space.listBlobs";
@@ -38,7 +38,7 @@ pub async fn list_space_blobs(
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
     let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+        match authorize_repo_read(&state, &headers, ENDPOINT, &query.space, &query.repo).await {
             Ok(v) => v,
             Err(response) => return response,
         };

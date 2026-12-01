@@ -1,6 +1,6 @@
 //! com.atproto.space.getRecord endpoint.
 //!
-//! Reads one record from a space repo. Own-account reads only for now.
+//! Reads one record from a space repo.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,7 +15,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_sync_read;
 use crate::pds::server::PdsState;
+use crate::space::MacProfile;
 use crate::uri::SpaceRecordUri;
 
 const ENDPOINT: &str = "com.atproto.space.getRecord";
@@ -38,8 +40,8 @@ pub async fn get_space_repo_record(
     Query(query): Query<GetSpaceRecordQuery>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+    let read =
+        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, MacProfile::Record).await {
             Ok(v) => v,
             Err(response) => return response,
         };
@@ -52,7 +54,7 @@ pub async fn get_space_repo_record(
     };
     let record = match state
         .db
-        .get_space_record(&space.to_string(), &repo, collection, rkey)
+        .get_space_record(&read.space.to_string(), &read.repo, collection, rkey)
     {
         Ok(Some(record)) => record,
         Ok(None) => {
@@ -77,10 +79,12 @@ pub async fn get_space_repo_record(
             );
         }
     };
-    Json(json!({
-        "uri": SpaceRecordUri::from_space_uri(&space, &repo, collection, rkey).to_string(),
+    let uri = SpaceRecordUri::from_space_uri(&read.space, &read.repo, collection, rkey).to_string();
+    let response = Json(json!({
+        "uri": uri,
         "cid": record.cid,
         "value": value,
     }))
-    .into_response()
+    .into_response();
+    read.record_response(response, &uri, &record.cid).unwrap_or_else(|response| response)
 }

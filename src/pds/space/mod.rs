@@ -3,7 +3,9 @@
 
 
 mod apply_writes;
+mod authorize_space_sync;
 mod clear_records;
+mod client_attestation;
 mod space_lifecycle;
 mod create_space;
 mod create_space_record;
@@ -18,12 +20,20 @@ mod get_space_repo_record;
 mod list_repo_ops;
 mod list_space_blobs;
 mod list_space_records;
+mod managed_policy;
+mod members;
 mod put_space_record;
 mod register_notify;
 mod repo_common;
+mod safe_fetch;
+mod sync_read_auth;
+mod sync_revocation;
 mod unregister_notify;
+mod writer_sync;
+mod sync_notifications;
 
 pub use apply_writes::apply_writes;
+pub use authorize_space_sync::authorize_space_sync;
 pub use clear_records::clear_records;
 pub use space_lifecycle::{create_current_space, get_current_space};
 pub use create_space::create_space;
@@ -39,9 +49,13 @@ pub use get_space_repo_record::get_space_repo_record;
 pub use list_repo_ops::list_repo_ops;
 pub use list_space_blobs::list_space_blobs;
 pub use list_space_records::list_space_records;
+pub use members::{put_members, remove_members};
 pub use put_space_record::put_space_record;
+pub use sync_revocation::notify_credentials_revoked;
 pub use register_notify::register_notify;
 pub use unregister_notify::unregister_notify;
+pub use writer_sync::{delete_current_space, list_writers, notify_repo_update, remove_writer};
+pub(super) use sync_notifications::run_sync_notifications;
 
 
 use std::sync::Arc;

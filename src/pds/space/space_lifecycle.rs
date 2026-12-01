@@ -52,12 +52,12 @@ pub struct GetParams {
     space: String,
 }
 
-struct AccountAuth {
-    did: String,
-    oauth_scope: Option<String>,
+pub(super) struct AccountAuth {
+    pub(super) did: String,
+    pub(super) oauth_scope: Option<String>,
 }
 
-fn authenticate(
+pub(super) fn authenticate(
     state: &Arc<PdsState>,
     headers: &HeaderMap,
     method: &str,
@@ -128,7 +128,7 @@ fn authenticate(
     }
 }
 
-fn authorize(
+pub(super) fn authorize(
     auth: &AccountAuth,
     space: &SpaceUri,
     operation: SpaceOperation<'_>,
@@ -723,6 +723,19 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn oauth_repo_reads_enforce_read_self_scope() {
+        let method = "com.atproto.space.listRecords";
+        let space = Some("at:space/did:example:alice/space.priiv.posts/followers".to_string());
+        let repo = Some("did:example:alice".to_string());
+        let (_dir, state, _) = setup();
+        let headers = oauth_headers(&state, "GET", method, "space:space.priiv.posts?action=read_self");
+        assert!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo).await.is_ok());
+        let (_dir, state, _) = setup();
+        let headers = oauth_headers(&state, "GET", method, "space:space.priiv.posts?action=create");
+        assert_eq!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo).await.err().unwrap().status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

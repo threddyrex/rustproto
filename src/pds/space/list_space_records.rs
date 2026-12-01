@@ -1,7 +1,7 @@
 //! com.atproto.space.listRecords endpoint.
 //!
 //! Lists records in a space repo in descending URI order. The cursor is the
-//! URI of the previous page's last record. Own-account reads only for now.
+//! URI of the previous page's last record.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_repo_read;
 use crate::pds::server::PdsState;
 use crate::uri::{SpaceRecordUri, SpaceUri};
 
@@ -41,7 +42,7 @@ pub async fn list_space_records(
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
     let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+        match authorize_repo_read(&state, &headers, ENDPOINT, &query.space, &query.repo).await {
             Ok(v) => v,
             Err(response) => return response,
         };

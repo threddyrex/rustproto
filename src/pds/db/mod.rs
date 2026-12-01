@@ -7,13 +7,15 @@ mod entities;
 mod pds_db;
 mod space_entities;
 mod space_db;
+mod space_sync_db;
 mod sqlite_db;
 
 pub use entities::*;
 pub use space_entities::*;
+pub use space_sync_db::{SpaceWriter, SyncDelivery};
 
 pub use pds_db::{PdsDb, PdsDbError};
 pub use space_db::{
-    collect_blob_cids, next_space_rev, SpaceWrite, SpaceWriteOutcome, SpaceWriteResult, MAX_SPACE_WRITES,
+    collect_blob_cids, next_space_rev, space_rev_timestamp_micros, SpaceWrite, SpaceWriteOutcome, SpaceWriteResult, MAX_SPACE_WRITES,
 };
 pub use sqlite_db::SqliteDb;

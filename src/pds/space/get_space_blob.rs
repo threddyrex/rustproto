@@ -1,8 +1,7 @@
 //! com.atproto.space.getBlob endpoint.
 //!
 //! Serves a blob only when a record in the given space repo references it.
-//! Responses are forced to download and sandboxed. Own-account reads only for
-//! now.
+//! Responses are forced to download and sandboxed.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,6 +15,7 @@ use axum::{
 use serde::Deserialize;
 
 use super::repo_common::*;
+use super::sync_read_auth::authorize_repo_read;
 use crate::pds::blob_db::{BlobDb, create_blob_db};
 use crate::pds::server::PdsState;
 
@@ -41,7 +41,7 @@ pub async fn get_space_blob(
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
     let (space, repo) =
-        match authorize_reader(&state, &headers, ENDPOINT, &query.space, &query.repo) {
+        match authorize_repo_read(&state, &headers, ENDPOINT, &query.space, &query.repo).await {
             Ok(v) => v,
             Err(response) => return response,
         };

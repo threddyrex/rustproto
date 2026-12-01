@@ -3,7 +3,7 @@
 //! Mints a delegation token for an AT Protocol permissioned space, proving the
 //! application is acting on the user's behalf when it asks the space authority
 //! for a space credential. The token is single-use, short-lived, and addressed
-//! to the space authority (`{authority}#atproto_space_host`). It is served by
+//! to the space authority (`{authority}#atproto_pds`). It is served by
 //! the requesting user's PDS and signed with the account's signing key.
 
 use std::net::SocketAddr;
@@ -25,7 +25,8 @@ use crate::pds::server::PdsState;
 
 use crate::uri::{SpaceUri};
 
-use crate::pds::auth::{auth_failure_response, check_user_auth, AuthType};
+use crate::pds::auth::{auth_failure_response, check_user_auth, validate_oauth_access_token, AuthType};
+use crate::pds::oauth::space_permission::{SpaceOperation, SpacePermission};
 use crate::pds::space::{is_spaces_enabled, spaces_disabled_response};
 use crate::pds::xrpc::{get_caller_info};
 
@@ -132,6 +133,29 @@ pub async fn get_delegation_token(
                 .into_response();
         }
     };
+
+    let oauth = validate_oauth_access_token(
+        &state,
+        &headers,
+        "GET",
+        "/xrpc/com.atproto.space.getDelegationToken",
+    );
+    let permitted = oauth.is_valid && oauth.subject.as_deref().is_some_and(|did| {
+        oauth.scope.as_deref().is_some_and(|scope| {
+            scope.split_whitespace().filter_map(SpacePermission::parse).any(|permission| {
+                permission.allows(&space_uri, did, SpaceOperation::Read, None)
+            })
+        })
+    });
+    if !permitted {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(GetDelegationTokenError {
+                error: "InsufficientScope".to_string(),
+                message: "OAuth token does not grant space read access".to_string(),
+            }),
+        ).into_response();
+    }
 
     // Get signing key from config
     let private_key = match state.db.get_config_property("UserPrivateKeyMultibase") {

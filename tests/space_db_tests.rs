@@ -57,6 +57,156 @@ fn create_space_row(db: &PdsDb, space: &SpaceUri) {
     .unwrap();
 }
 
+#[test]
+fn membership_updates_and_published_records_are_atomic() {
+    let (db, _) = setup();
+    let space = space();
+    db.insert_space(&DbSpace {
+        uri: space.to_string(),
+        owner_did: OWNER.into(),
+        space_type: space.space_type.clone(),
+        skey: space.skey.clone(),
+        policy_json: json!({"$type": "com.atproto.memberspace.policy", "publishMembers": true}).to_string(),
+        app_access_json: "{}".into(),
+        created_date: get_current_datetime_for_db(),
+    }).unwrap();
+    db.change_space_members(&space, &[(OTHER.into(), Some((true, false)))]).unwrap();
+    assert!(db.space_member_can_read(&space.to_string(), OTHER).unwrap());
+    assert!(db.get_space_record(&space.to_string(), OWNER, "com.atproto.memberspace.member", OTHER).unwrap().is_some());
+    db.change_space_members(&space, &[(OTHER.into(), None)]).unwrap();
+    assert!(!db.space_member_can_read(&space.to_string(), OTHER).unwrap());
+    assert!(db.get_space_record(&space.to_string(), OWNER, "com.atproto.memberspace.member", OTHER).unwrap().is_none());
+    db.change_space_members(&space, &[(OTHER.into(), None)]).unwrap();
+    let web_did = "did:web:localhost%3A2583";
+    db.change_space_members(&space, &[(web_did.into(), Some((true, false)))]).unwrap();
+    assert!(db.get_space_record(&space.to_string(), OWNER, "com.atproto.memberspace.member", "did:web:localhost:2583").unwrap().is_some());
+    db.change_space_members(&space, &[(web_did.into(), None)]).unwrap();
+    assert!(db.get_space_record(&space.to_string(), OWNER, "com.atproto.memberspace.member", "did:web:localhost:2583").unwrap().is_none());
+}
+
+#[test]
+fn writer_sequences_remove_and_readd_with_newer_repo_revision() {
+    let (db, _) = setup();
+    let space = space();
+    let uri = space.to_string();
+    let policy = json!({"$type":"com.atproto.memberspace.policy","publicWrite":false}).to_string();
+    db.create_space_with_policy_record(&space, &policy, None).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    db.renew_sync_registration(&uri, "https://sync.example", "secret", now + 600).unwrap();
+    db.change_space_members(&space, &[(OTHER.into(), Some((true, true)))]).unwrap();
+    let first = rustproto::pds::db::next_space_rev(None);
+    let second = rustproto::pds::db::next_space_rev(Some(&first));
+    assert!(db.record_space_writer(&uri, OTHER, &first, &[1; 32], &policy).unwrap());
+    assert!(!db.record_space_writer(&uri, OTHER, &first, &[1; 32], &policy).unwrap());
+    let listed = db.list_space_writers(&uri, "", 1).unwrap();
+    assert_eq!(listed.len(), 1);
+    let first_space_rev = listed[0].space_rev.clone();
+    assert_eq!(listed[0].repo_rev.as_deref(), Some(first.as_str()));
+    assert!(db.list_space_writers(&uri, &first_space_rev, 10).unwrap().is_empty());
+
+    db.change_space_members(&space, &[(OTHER.into(), Some((true, false)))]).unwrap();
+    let removed = db.list_space_writers(&uri, &first_space_rev, 10).unwrap();
+    assert_eq!(removed.len(), 1);
+    assert!(removed[0].repo_rev.is_none());
+    assert!(removed[0].space_rev > first_space_rev);
+    assert!(db.record_space_writer(&uri, OTHER, &second, &[2; 32], &policy).is_err());
+    db.change_space_members(&space, &[(OTHER.into(), Some((true, true)))]).unwrap();
+    assert!(!db.record_space_writer(&uri, OTHER, &first, &[1; 32], &policy).unwrap());
+    assert!(db.record_space_writer(&uri, OTHER, &second, &[2; 32], &policy).unwrap());
+    let readded = db.list_space_writers(&uri, &removed[0].space_rev, 10).unwrap();
+    assert_eq!(readded[0].repo_rev.as_deref(), Some(second.as_str()));
+    let deliveries = db.due_sync_deliveries(now + 1).unwrap();
+    assert_eq!(deliveries.len(), 3);
+    let removed_update: serde_json::Value = serde_json::from_str(&deliveries[1].update).unwrap();
+    assert_eq!(removed_update["$type"], "com.atproto.space.defs#repoRemoved");
+    assert_eq!(removed_update["prevSpaceRev"], first_space_rev);
+}
+
+#[test]
+fn explicit_member_denial_overrides_public_write() {
+    let (db, _) = setup();
+    let space = space();
+    let uri = space.to_string();
+    let policy = json!({"$type":"com.atproto.memberspace.policy","publicWrite":true}).to_string();
+    db.create_space_with_policy_record(&space, &policy, None).unwrap();
+    let rev = rustproto::pds::db::next_space_rev(None);
+    let next = rustproto::pds::db::next_space_rev(Some(&rev));
+    db.record_space_writer(&uri, OTHER, &rev, &[1;32], &policy).unwrap();
+    db.change_space_members(&space, &[(OTHER.into(), None)]).unwrap();
+    assert_eq!(db.list_space_writers(&uri, "", 10).unwrap()[0].repo_rev.as_deref(), Some(rev.as_str()));
+    db.change_space_members(&space, &[(OTHER.into(), Some((true, false)))]).unwrap();
+    assert!(db.list_space_writers(&uri, "", 10).unwrap()[0].repo_rev.is_none());
+    assert!(db.record_space_writer(&uri, OTHER, &next, &[2;32], &policy).is_err());
+    db.change_space_members(&space, &[(OTHER.into(), None)]).unwrap();
+    assert!(db.record_space_writer(&uri, OTHER, &next, &[2;32], &policy).unwrap());
+}
+
+#[test]
+fn expiry_renewal_and_deletion_notices_are_durable() {
+    let (db, _) = setup();
+    let space = space();
+    let uri = space.to_string();
+    let policy = json!({"$type":"com.atproto.personalspace.policy"}).to_string();
+    db.create_space_with_policy_record(&space, &policy, None).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    db.renew_sync_registration(&uri, "https://sync.example", "secret", now - 1).unwrap();
+    let rev = rustproto::pds::db::next_space_rev(None);
+    db.record_space_writer(&uri, OWNER, &rev, &[1; 32], &policy).unwrap();
+    let pending = db.due_sync_deliveries(now + 1).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, "expired");
+    assert!(pending[0].deadline >= now + 72 * 3600);
+    db.retry_sync_delivery(&pending[0], now + 60).unwrap();
+    assert!(db.due_sync_deliveries(now + 1).unwrap().is_empty());
+    db.renew_sync_registration(&uri, "https://sync.example", "secret", now + 600).unwrap();
+    assert!(db.due_sync_deliveries(now + 60).unwrap().is_empty());
+
+    db.delete_current_space(&uri, OWNER).unwrap();
+    assert!(db.is_space_deleted(&uri).unwrap());
+    let deletion = db.due_sync_deliveries(now + 1).unwrap();
+    assert_eq!(deletion.len(), 1);
+    assert_eq!(deletion[0].kind, "deleted");
+    assert!(db.sync_delivery_owed(&deletion[0], now).unwrap());
+    assert!(deletion[0].deadline >= now + 72 * 3600);
+    db.create_space_with_policy_record(&space, &policy, None).unwrap();
+    assert!(!db.is_space_deleted(&uri).unwrap());
+    assert!(db.due_sync_deliveries(now + 1).unwrap().is_empty());
+}
+
+#[test]
+fn delayed_updates_turn_into_one_expiry_notice() {
+    let (db, _) = setup();
+    let space = space();
+    let uri = space.to_string();
+    let policy = json!({"$type":"com.atproto.personalspace.policy"}).to_string();
+    db.create_space_with_policy_record(&space, &policy, None).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    db.renew_sync_registration(&uri, "https://sync.example", "secret", now + 1).unwrap();
+    let rev = rustproto::pds::db::next_space_rev(None);
+    db.record_space_writer(&uri, OWNER, &rev, &[1;32], &policy).unwrap();
+    let update = db.due_sync_deliveries(now).unwrap().remove(0);
+    assert!(db.expire_delayed_sync_update(&update, now + 2).unwrap());
+    let expired = db.due_sync_deliveries(now + 2).unwrap();
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].kind, "expired");
+    db.get_connection().unwrap().execute(
+        "UPDATE SpaceSyncRegistration SET Expires=?1 WHERE Space=?2",
+        rusqlite::params![now - 1, uri],
+    ).unwrap();
+    db.finish_sync_delivery(&expired[0], true).unwrap();
+    assert!(!db.has_sync_registration(&uri, "https://sync.example", "secret").unwrap());
+}
+
+#[test]
+fn notification_worker_lease_prevents_concurrent_draining() {
+    let (db, _) = setup();
+    assert!(db.acquire_sync_lease("first", 100).unwrap());
+    assert!(!db.acquire_sync_lease("second", 101).unwrap());
+    assert!(db.acquire_sync_lease("first", 102).unwrap());
+    assert!(!db.acquire_sync_lease("second", 220).unwrap());
+    assert!(db.acquire_sync_lease("second", 222).unwrap());
+}
+
 fn record(text: &str) -> DagCborObject {
     parse_json_to_dag_cbor(&json!({ "$type": POST, "text": text })).unwrap()
 }

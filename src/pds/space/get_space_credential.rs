@@ -344,13 +344,15 @@ async fn verify_delegation_token(
         return Err("Delegation token subject does not match the requested space".to_string());
     }
 
-    // The audience is the space host of this authority.
-    let expected_aud = format!("{}#atproto_space_host", space_uri.authority);
+    // Accept the current PDS audience and the legacy space-host audience for
+    // callers still using this legacy endpoint.
+    let expected_aud = format!("{}#atproto_pds", space_uri.authority);
+    let legacy_aud = format!("{}#atproto_space_host", space_uri.authority);
     let aud = payload
         .get("aud")
         .and_then(|v| v.as_str())
         .unwrap_or_default();
-    if aud != expected_aud {
+    if aud != expected_aud && aud != legacy_aud {
         return Err("Delegation token audience does not match this space host".to_string());
     }
 
@@ -388,7 +390,7 @@ async fn verify_delegation_token(
 ///
 /// When `issuer` is this account, the locally configured key is returned
 /// directly; otherwise the issuer's DID document is resolved to extract it.
-async fn resolve_issuer_public_key(state: &Arc<PdsState>, issuer: &str) -> Result<String, String> {
+pub(super) async fn resolve_issuer_public_key(state: &Arc<PdsState>, issuer: &str) -> Result<String, String> {
     if let Ok(user_did) = state.db.get_config_property("UserDid") {
         if !user_did.is_empty() && issuer == user_did {
             return state
