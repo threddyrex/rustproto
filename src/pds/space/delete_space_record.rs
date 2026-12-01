@@ -50,6 +50,9 @@ pub async fn delete_space_record(
         (Ok(c), Ok(r)) => (c.to_string(), r.to_string()),
         (Err(response), _) | (_, Err(response)) => return response,
     };
+    if let Err(response) = reject_published_collection(&collection) {
+        return response;
+    }
 
     match state.db.apply_space_writes(
         &space,

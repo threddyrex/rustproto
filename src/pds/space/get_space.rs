@@ -170,6 +170,9 @@ pub async fn get_space(
                 "Space credential does not grant access to the requested space",
             );
         }
+        if let Err(response) = super::repo_common::reject_current_space_on_legacy_handler(&state, &space_uri) {
+            return response;
+        }
     }
 
     // Look up the persisted space. Spaces are not implicit defaults.

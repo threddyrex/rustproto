@@ -383,6 +383,14 @@ system-published configuration records, and does not delete the space.
 
 **T-shirt size:** Large
 
+**Progress:** Current-alpha `createSpace` and `getSpace` persist and retrieve
+baseline policies and enforce their management/read-self OAuth grants.
+Creation publishes requested policy records atomically. The scope matcher is
+not yet wired into the repo handlers, and current-policy spaces are rejected
+by the legacy OAuth repo and credential handlers until those handlers enforce
+the new permissions. Other Step 7 lifecycle and policy operations remain
+incomplete; this does not establish Priiv interoperability.
+
 **Reading:** October 29 and November 12 policy changes; proposal sections on
 baseline policies, published records, and OAuth scopes.
 

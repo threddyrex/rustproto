@@ -28,8 +28,18 @@ use crate::space::SpaceCommit;
 use crate::uri::{SpaceUri, is_valid_did};
 
 /// Collections that survive `clearRecords` in the space authority's own repo
-/// (system-published space configuration). None are defined yet.
-pub const PUBLISHED_COLLECTIONS: &[&str] = &[];
+/// (system-published space configuration).
+pub const PUBLISHED_COLLECTIONS: &[&str] = &[
+    "com.atproto.space.policy",
+    "com.atproto.memberspace.member",
+];
+
+pub fn reject_published_collection(collection: &str) -> Result<(), Response> {
+    if PUBLISHED_COLLECTIONS.contains(&collection) {
+        return Err(bad_request("Space configuration records cannot be written directly"));
+    }
+    Ok(())
+}
 
 #[derive(Serialize)]
 struct XrpcError {
@@ -121,6 +131,33 @@ pub fn parse_space(space: &Option<String>) -> Result<SpaceUri, Response> {
         .ok_or_else(|| bad_request(&format!("Invalid space uri: {}", space)))
 }
 
+/// Legacy repo and credential handlers do not enforce current space permissions.
+pub fn reject_current_space_on_legacy_handler(
+    state: &PdsState,
+    space: &SpaceUri,
+) -> Result<(), Response> {
+    let stored = match state.db.get_space(&space.to_string()) {
+        Ok(space) => space,
+        Err(PdsDbError::SpaceNotFound(_)) => return Ok(()),
+        Err(error) => return Err(db_error_response(state, "LEGACY_SPACE_AUTH", error)),
+    };
+    let policy: Value = serde_json::from_str(&stored.policy_json).map_err(|error| {
+        state.log.error(&format!("[SPACE] corrupt policy: {error}"));
+        xrpc_error(StatusCode::INTERNAL_SERVER_ERROR, "InternalServerError", "Stored policy is corrupt")
+    })?;
+    if matches!(
+        policy.get("$type").and_then(Value::as_str),
+        Some("com.atproto.personalspace.policy" | "com.atproto.memberspace.policy" | "com.atproto.managedspace.policy")
+    ) {
+        return Err(xrpc_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "MethodNotImplemented",
+            "Current space policy authorization is not implemented for this method",
+        ));
+    }
+    Ok(())
+}
+
 /// Return the requested page size, defaulting and enforcing `1..=max`.
 pub fn parse_limit(limit: Option<u32>, default: u32, max: u32) -> Result<u32, Response> {
     match limit {
@@ -163,6 +200,7 @@ pub fn authorize_writer(
         return Err(auth_failure_response(&auth));
     }
     let space = parse_space(space)?;
+    reject_current_space_on_legacy_handler(state, &space)?;
     let repo = required(repo, "repo")?;
     let did = this_account_did(state)?;
     if repo != did {
@@ -192,6 +230,9 @@ pub fn authorize_reader(
         return Err(auth_failure_response(&auth));
     }
     let space = parse_space(space)?;
+    if auth.auth_type == Some(AuthType::Oauth) {
+        reject_current_space_on_legacy_handler(state, &space)?;
+    }
     let repo = required(repo, "repo")?;
     if !is_valid_did(repo) {
         return Err(bad_request(&format!("Invalid repo DID: {}", repo)));
@@ -206,6 +247,7 @@ pub fn authorize_reader(
 /// Convert a JSON record to DAG-CBOR, stamping `$type` with the collection as
 /// repo records do.
 pub fn record_from_json(collection: &str, record: &Value) -> Result<DagCborObject, Response> {
+    reject_published_collection(collection)?;
     let mut record = parse_json_to_dag_cbor(record)
         .map_err(|e| bad_request(&format!("Failed to parse record: {}", e)))?;
     match record.value {

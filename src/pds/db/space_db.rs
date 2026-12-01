@@ -392,6 +392,39 @@ impl PdsDb {
         Ok(())
     }
 
+    /// Create a space and its optional published policy in one transaction.
+    pub fn create_space_with_policy_record(
+        &self,
+        space: &SpaceUri,
+        policy_json: &str,
+        policy_record: Option<DagCborObject>,
+    ) -> Result<(), PdsDbError> {
+        let prepared = policy_record
+            .map(|record| prepare_write(SpaceWrite::Create {
+                collection: "com.atproto.space.policy".into(),
+                rkey: "self".into(),
+                record,
+            }))
+            .transpose()?;
+        let uri = space.to_string();
+        let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.get_space_write_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let inserted = tx.execute(
+            "INSERT INTO Space (Uri, OwnerDid, SpaceType, Skey, PolicyJson, AppAccessJson, CreatedDate)
+             VALUES (?1, ?2, ?3, ?4, ?5, '{}', ?6) ON CONFLICT(Uri) DO NOTHING",
+            params![uri, space.authority, space.space_type, space.skey, policy_json, PdsDb::get_current_datetime_for_db()],
+        )?;
+        if inserted == 0 {
+            return Err(PdsDbError::SpaceAlreadyExists(uri));
+        }
+        if let Some(write) = prepared {
+            Self::apply_prepared_space_writes(&tx, space, &space.authority, vec![write])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Get a space record by its canonical URI.
     pub fn get_space(&self, uri: &str) -> Result<DbSpace, PdsDbError> {
         let conn = self.get_connection_read_only()?;
@@ -710,14 +743,24 @@ impl PdsDb {
                 results: Vec::new(),
             });
         }
-        let space_str = space.to_string();
-
         let _guard = SPACE_REPO_WRITE_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let mut conn = self.get_space_write_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+        let outcome = Self::apply_prepared_space_writes(&tx, space, repo, prepared)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    fn apply_prepared_space_writes(
+        tx: &Transaction<'_>,
+        space: &SpaceUri,
+        repo: &str,
+        prepared: Vec<PreparedWrite>,
+    ) -> Result<SpaceWriteOutcome, PdsDbError> {
+        let space_str = space.to_string();
         if space.authority == repo {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM Space WHERE Uri = ?1)",
@@ -853,7 +896,6 @@ impl PdsDb {
 
         let commit = build_commit(&space_str, repo, &rev, &hash)?;
         save_repo_state(&tx, &commit, &hash, &now)?;
-        tx.commit()?;
         Ok(SpaceWriteOutcome {
             commit: Some(commit),
             results,

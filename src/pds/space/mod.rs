@@ -4,6 +4,7 @@
 
 mod apply_writes;
 mod clear_records;
+mod space_lifecycle;
 mod create_space;
 mod create_space_record;
 mod delete_space_record;
@@ -24,6 +25,7 @@ mod unregister_notify;
 
 pub use apply_writes::apply_writes;
 pub use clear_records::clear_records;
+pub use space_lifecycle::{create_current_space, get_current_space};
 pub use create_space::create_space;
 pub use create_space_record::create_space_record;
 pub use delete_space_record::delete_space_record;

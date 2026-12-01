@@ -189,6 +189,8 @@ impl PdsRunner {
             .route("/xrpc/com.atproto.sync.getRepoStatus", axum::routing::get(xrpc::sync_get_repo_status))
             .route("/xrpc/com.atproto.sync.subscribeRepos", axum::routing::get(xrpc::subscribe_repos))
             // Permissioned spaces
+            .route("/xrpc/com.atproto.space.createSpace", axum::routing::post(space::create_current_space))
+            .route("/xrpc/com.atproto.space.getSpace", axum::routing::get(space::get_current_space))
             .route("/xrpc/com.atproto.space.getDelegationToken", axum::routing::get(space::get_delegation_token))
             .route("/xrpc/com.atproto.space.getSpaceCredential", axum::routing::post(space::get_space_credential))
             .route("/xrpc/com.atproto.space.createRecord", axum::routing::post(space::create_space_record))

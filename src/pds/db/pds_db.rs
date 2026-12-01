@@ -61,6 +61,9 @@ pub enum PdsDbError {
     #[error("Space not found: {0}")]
     SpaceNotFound(String),
 
+    #[error("Space already exists: {0}")]
+    SpaceAlreadyExists(String),
+
     #[error("Space record not found: {0}")]
     SpaceRecordNotFound(String),
 

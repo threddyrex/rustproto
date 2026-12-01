@@ -254,6 +254,9 @@ pub async fn get_space_credential(
                 );
             }
         };
+    if let Err(response) = super::repo_common::reject_current_space_on_legacy_handler(&state, &space_uri) {
+        return response;
+    }
 
     // The user-to-app delegation is proven. Authorize the delegating user
     // against the space's user-access policy. Personal-data spaces anchored on

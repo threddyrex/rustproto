@@ -12,7 +12,8 @@ pub use auth_flow::{
     AuthType,
     check_user_auth, check_user_auth_with_lxm_async, check_legacy_auth, 
     auth_failure_response,
-    extract_atproto_public_key, extract_bearer_token};
+    extract_atproto_public_key, extract_bearer_token, is_oauth_token_request,
+    validate_oauth_access_token};
 
 
 pub use jwt::{
