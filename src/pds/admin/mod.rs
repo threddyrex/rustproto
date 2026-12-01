@@ -11,6 +11,7 @@ mod passkey_auth;
 mod passkeys;
 mod register_passkey;
 mod sessions;
+mod spaces;
 mod stats;
 mod stats_ip;
 mod stats_writes;
@@ -26,6 +27,7 @@ pub use sessions::{
     admin_sessions, admin_delete_legacy_session, admin_delete_oauth_session,
     admin_delete_admin_session,
 };
+pub use spaces::admin_spaces;
 pub use stats::{
     admin_stats, admin_delete_statistic, admin_delete_all_statistics,
     admin_delete_old_statistics,
@@ -78,6 +80,7 @@ pub fn get_navbar_html(active_page: &str) -> String {
         <div class="navbar">
             <a href="/admin/" class="nav-btn{home}">🏠 Home</a>
             <a href="/admin/sessions" class="nav-btn{sessions}">🔐 Sessions</a>
+            <a href="/admin/spaces" class="nav-btn{spaces}">🚀 Spaces</a>
             <a href="/admin/stats" class="nav-btn{stats}">📊 Stats</a>
             <a href="/admin/stats_ip" class="nav-btn{stats_ip}">📊 Stats (ip)</a>
             <a href="/admin/stats_writes" class="nav-btn{stats_writes}">📊 Stats (writes)</a>
@@ -91,6 +94,7 @@ pub fn get_navbar_html(active_page: &str) -> String {
         </div>"#,
         home = active_class("home", active_page),
         sessions = active_class("sessions", active_page),
+        spaces = active_class("spaces", active_page),
         stats = active_class("stats", active_page),
         stats_writes = active_class("stats_writes", active_page),
         stats_ip = active_class("stats_ip", active_page),

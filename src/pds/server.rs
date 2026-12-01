@@ -261,6 +261,8 @@ impl PdsRunner {
             .route("/admin/logout", axum::routing::post(admin::admin_logout))
             .route("/admin/sessions", axum::routing::get(admin::admin_sessions))
             .route("/admin/sessions/", axum::routing::get(admin::admin_sessions))
+            .route("/admin/spaces", axum::routing::get(admin::admin_spaces))
+            .route("/admin/spaces/", axum::routing::get(admin::admin_spaces))
             .route("/admin/deletelegacysession", axum::routing::post(admin::admin_delete_legacy_session))
             .route("/admin/deleteoauthsession", axum::routing::post(admin::admin_delete_oauth_session))
             .route("/admin/deleteadminsession", axum::routing::post(admin::admin_delete_admin_session))
