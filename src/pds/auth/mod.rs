@@ -22,7 +22,7 @@ pub use jwt::{
 };
 pub use password::verify_password;
 pub use signer::{
-    sign_delegation_token, sign_service_auth_token, sign_space_credential, verify_service_auth_token,
+    sign_delegation_token, sign_service_auth_token, sign_space_credential, sign_sync_credential, verify_service_auth_token,
     SignerError, DELEGATION_TOKEN_TTL_SECS, DELEGATION_TOKEN_TYP, SPACE_CREDENTIAL_TTL_SECS,
-    SPACE_CREDENTIAL_TYP,
+    SPACE_CREDENTIAL_TYP, SYNC_CREDENTIAL_TTL_SECS,
 };
