@@ -51,6 +51,7 @@ fn parse_writes(writes: &[Value]) -> Result<Vec<SpaceWrite>, Response> {
     for (i, op) in writes.iter().enumerate() {
         let op_type = op.get("$type").and_then(Value::as_str).unwrap_or("");
         let collection = field(op, "collection", i)?.to_string();
+        reject_published_collection(&collection)?;
         let value = || {
             op.get("value")
                 .ok_or_else(|| bad_request(&format!("writes[{}]: missing value", i)))

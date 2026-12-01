@@ -26,6 +26,7 @@ mod passkey_auth_options;
 mod protected_resource;
 mod revoke;
 mod scope_resolution;
+pub mod space_permission;
 mod token;
 
 pub use authenticate_passkey::authenticate_passkey;
