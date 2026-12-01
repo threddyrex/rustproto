@@ -313,7 +313,7 @@ async fn logging_middleware(
     let status = response.status();
 
     state.log.info(&format!(
-        "[END REQUEST] [{} ({:8.1} ms)] {:<15} {:<4} {} {} {}",
+        "[END REQUEST] [{} ({:.1} ms)] {:<15} {:<4} {} {} {}",
         status.as_u16(), elapsed_ms, ip_address, method.as_str(), path, params_str, user_agent
     ));
 
