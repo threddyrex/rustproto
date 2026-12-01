@@ -1466,12 +1466,16 @@ impl PdsDb {
 
     /// Delete an OAuth session by refresh token.
     pub fn delete_oauth_session_by_refresh_token(&self, refresh_token: &str) -> Result<(), PdsDbError> {
+        self.delete_oauth_session_by_refresh_token_with_count(refresh_token).map(|_| ())
+    }
+
+    /// Delete OAuth sessions by refresh token and return the number deleted.
+    pub fn delete_oauth_session_by_refresh_token_with_count(&self, refresh_token: &str) -> Result<usize, PdsDbError> {
         let conn = self.get_connection()?;
-        conn.execute(
+        Ok(conn.execute(
             "DELETE FROM OauthSession WHERE RefreshToken = ?1",
             [refresh_token],
-        )?;
-        Ok(())
+        )?)
     }
 
     /// Delete an OAuth session by session ID.
