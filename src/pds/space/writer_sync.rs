@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    get_space_credential::resolve_issuer_public_key,
+    issuer_key::resolve_issuer_public_key,
     repo_common::{count_request, db_error_response, parse_limit, xrpc_error},
     space_lifecycle::{authenticate, authorize},
     sync_read_auth::verify_credential,

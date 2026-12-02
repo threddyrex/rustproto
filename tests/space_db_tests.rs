@@ -86,6 +86,22 @@ fn installer_creates_space_access_tables_without_clearing_existing_rows() {
 }
 
 #[test]
+fn installer_backfills_kem_key_without_rotating_it() {
+    let (_db, lfs) = setup();
+    let db = PdsDb::connect(&lfs).unwrap();
+    let key = db
+        .get_config_property("UserKemPrivateKeyMultibase")
+        .unwrap();
+
+    Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+
+    assert_eq!(
+        db.get_config_property("UserKemPrivateKeyMultibase").unwrap(),
+        key
+    );
+}
+
+#[test]
 fn rerunning_installer_preserves_current_space_repo_data() {
     let (db, lfs) = setup();
     let space = space();

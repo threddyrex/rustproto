@@ -10,7 +10,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 
 use super::{
-    get_space_credential::resolve_issuer_public_key,
+    issuer_key::resolve_issuer_public_key,
     repo_common::{
         authorize_current_space_action, authorize_oauth_scope, authorize_reader, bad_request,
         parse_space, repo_not_found, required, xrpc_error,
@@ -238,6 +238,9 @@ pub(super) async fn verify_credential(
     if iat > now + 5 || exp <= now - 5 || exp <= iat || exp.saturating_sub(iat) > 3600 {
         return Err(invalid("Invalid credential lifetime"));
     }
+    if claims["cnf"].get("jkt").is_some() {
+        return Err(invalid("Credential must use cnf.kid"));
+    }
     let key_id = claims["cnf"]["kid"]
         .as_str()
         .ok_or_else(|| invalid("Missing credential key"))?;
@@ -455,6 +458,14 @@ mod tests {
             .unwrap()
             .apply(&mut headers)
             .unwrap();
+        let account_auth = crate::pds::auth::check_user_auth(
+            &state,
+            &headers,
+            Some(&[crate::pds::auth::AuthType::SpaceCredential]),
+            "GET",
+            "/xrpc/com.atproto.space.getSpace",
+        );
+        assert!(account_auth.is_authenticated);
         let encapsulation = encapsulate(&kem).unwrap();
         let accept = format_mac_request(MacProfile::Commit, &encapsulation.key_share).unwrap();
         headers.insert("accept-signature", accept.parse().unwrap());
@@ -725,6 +736,16 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            !crate::pds::auth::check_user_auth(
+                &state,
+                &headers,
+                Some(&[crate::pds::auth::AuthType::SpaceCredential]),
+                "GET",
+                "/xrpc/com.atproto.space.getSpace",
+            )
+            .is_authenticated
+        );
         assert_eq!(
             authorize_sync_read(
                 &state,

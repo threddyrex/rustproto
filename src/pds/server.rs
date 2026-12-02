@@ -208,7 +208,6 @@ impl PdsRunner {
             .route("/xrpc/com.atproto.space.removeWriter", axum::routing::post(space::remove_writer))
             .route("/xrpc/com.atproto.space.deleteSpace", axum::routing::post(space::delete_current_space))
             .route("/xrpc/com.atproto.space.notifyCredentialsRevoked", axum::routing::post(space::notify_credentials_revoked))
-            .route("/xrpc/com.atproto.space.getSpaceCredential", axum::routing::post(space::get_space_credential))
             .route("/xrpc/com.atproto.space.createRecord", axum::routing::post(space::create_space_record))
             .route("/xrpc/com.atproto.space.putRecord", axum::routing::post(space::put_space_record))
             .route("/xrpc/com.atproto.space.deleteRecord", axum::routing::post(space::delete_space_record))

@@ -1,7 +1,7 @@
 //! Service-authenticated credential revocations.
 
 use super::{
-    get_space_credential::resolve_issuer_public_key,
+    issuer_key::resolve_issuer_public_key,
     repo_common::{count_request, xrpc_error},
 };
 use crate::pds::{
@@ -29,7 +29,7 @@ pub struct RevocationRequest {
     credentials: Vec<String>,
 }
 
-pub fn is_revoked(db: &PdsDb, space: &str, jti: &str) -> Result<bool, PdsDbError> {
+pub(crate) fn is_revoked(db: &PdsDb, space: &str, jti: &str) -> Result<bool, PdsDbError> {
     use rusqlite::OptionalExtension;
     let conn = db.get_connection()?;
     conn.busy_timeout(Duration::from_secs(10))?;
@@ -154,7 +154,7 @@ pub async fn notify_credentials_revoked(
     {
         return fail();
     }
-    if let Err(e) = revoke(&state.db, &body.space, &body.credentials) {
+    if let Err(e) = revoke(&state.db, &space.to_string(), &body.credentials) {
         state
             .log
             .error(&format!("[SPACE] Failed to persist revocations: {e}"));
