@@ -71,14 +71,8 @@ pub fn get_hostname(state: &Arc<PdsState>) -> String {
 }
 
 /// Get the allowed OAuth redirect URIs.
-pub fn get_allowed_redirect_uris(db: &PdsDb) -> std::collections::HashSet<String> {
-    db.get_config_property("OauthAllowedRedirectUris")
-        .map(|v| {
-            v.split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
+pub fn get_allowed_redirect_uris(db: &PdsDb) -> Vec<String> {
+    db.get_config_property_list("OauthAllowedRedirectUris")
         .unwrap_or_default()
 }
 

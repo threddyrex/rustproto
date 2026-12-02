@@ -179,9 +179,9 @@ pub async fn proxy_to_appview(
     let parse_proxy_header_ms = lap_ms(&mut lap);
 
     // Check against allow list
-    let allow_list: HashSet<String> = state
+    let allow_list = state
         .db
-        .get_config_property_hash_set("AtprotoProxyAllowedDids")
+        .get_config_property_list("AtprotoProxyAllowedDids")
         .unwrap_or_default();
 
     if !allow_list.contains(&atproto_proxy.did) {

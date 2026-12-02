@@ -711,19 +711,13 @@ async fn job_request_crawl_if_enabled(log: &'static Logger, db: &PdsDb) {
         }
     };
 
-    let crawlers_str = match db.get_config_property("PdsCrawlers") {
+    let crawlers = match db.get_config_property_list("PdsCrawlers") {
         Ok(crawlers) => crawlers,
         Err(e) => {
             log.error(&format!("[BACKGROUND][REQUESTCRAWL] RequestCrawl error getting crawlers: {}", e));
             return;
         }
     };
-
-    let crawlers: Vec<&str> = crawlers_str
-        .split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .collect();
 
     let client = reqwest::Client::new();
 

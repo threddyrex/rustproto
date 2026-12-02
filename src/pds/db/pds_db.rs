@@ -263,6 +263,19 @@ impl PdsDb {
         Ok(items)
     }
 
+    pub fn get_config_property_list(
+        &self,
+        key: &str,
+    ) -> Result<Vec<String>, PdsDbError> {
+        let val = self.get_config_property(key)?;
+        let items: Vec<String> = val
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        Ok(items)
+    }
+
     /// Get all configuration properties as key-value pairs.
     pub fn get_all_config_properties(&self) -> Result<Vec<(String, String)>, PdsDbError> {
         let conn = self.get_connection_read_only()?;
