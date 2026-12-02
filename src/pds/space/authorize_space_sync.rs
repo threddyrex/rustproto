@@ -373,13 +373,13 @@ pub async fn authorize_space_sync(
     match policy["$type"].as_str() {
         Some("com.atproto.personalspace.policy") if owner => {}
         Some("com.atproto.memberspace.policy") => {
-            if !owner && policy["publicRead"].as_bool() != Some(true) {
-                let can_read = if let Some(delegation) = &delegation {
+            if !owner {
+                let member_access = if let Some(delegation) = &delegation {
                     match state
                         .db
-                        .space_member_can_read(&body.space, &delegation.issuer)
+                        .space_member_access(&body.space, &delegation.issuer)
                     {
-                        Ok(can_read) => can_read,
+                        Ok(access) => access,
                         Err(e) => {
                             state
                                 .log
@@ -392,8 +392,11 @@ pub async fn authorize_space_sync(
                         }
                     }
                 } else {
-                    false
+                    None
                 };
+                let can_read = member_access
+                    .map(|(can_read, _)| can_read)
+                    .unwrap_or_else(|| policy["publicRead"].as_bool() == Some(true));
                 if !can_read {
                     return deny_access(
                         &state,

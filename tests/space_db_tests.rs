@@ -86,6 +86,29 @@ fn installer_creates_space_access_tables_without_clearing_existing_rows() {
 }
 
 #[test]
+fn rerunning_installer_preserves_current_space_repo_data() {
+    let (db, lfs) = setup();
+    let space = space();
+    create_space_row(&db, &space);
+    db.apply_space_writes(&space, OWNER, vec![create(POST, "recent", "app data")])
+        .unwrap();
+
+    Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+
+    assert_eq!(db.get_space(&space.to_string()).unwrap().uri, space.to_string());
+    assert!(
+        db.get_space_record(&space.to_string(), OWNER, POST, "recent")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        db.get_space_repo_commit(&space.to_string(), OWNER)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
 fn membership_updates_and_published_records_are_atomic() {
     let (db, _) = setup();
     let space = space();
@@ -110,6 +133,71 @@ fn membership_updates_and_published_records_are_atomic() {
     assert!(db.get_space_record(&space.to_string(), OWNER, "com.atproto.memberspace.member", "did:web:localhost:2583").unwrap().is_some());
     db.change_space_members(&space, &[(web_did.into(), None)]).unwrap();
     assert!(db.get_space_record(&space.to_string(), OWNER, "com.atproto.memberspace.member", "did:web:localhost:2583").unwrap().is_none());
+}
+
+#[test]
+fn policy_update_clears_members_and_withdraws_publications_on_type_change() {
+    let (db, _) = setup();
+    let space = space();
+    let old_policy = json!({
+        "$type": "com.atproto.memberspace.policy",
+        "publishPolicy": true,
+        "publishMembers": true
+    });
+    let policy_record = parse_json_to_dag_cbor(&json!({
+        "$type": "com.atproto.space.policy",
+        "policy": old_policy
+    }))
+    .unwrap();
+    db.create_space_with_policy_record(&space, &old_policy.to_string(), Some(policy_record))
+        .unwrap();
+    db.change_space_members(&space, &[(OTHER.into(), Some((true, true)))])
+        .unwrap();
+    let repo_rev = rustproto::pds::db::next_space_rev(None);
+    db.record_space_writer(
+        &space.to_string(),
+        OTHER,
+        &repo_rev,
+        &[1; 32],
+        &old_policy.to_string(),
+    )
+    .unwrap();
+
+    let new_policy = json!({"$type": "com.atproto.personalspace.policy"});
+    db.update_space_policy(&space, &new_policy.to_string(), None)
+        .unwrap();
+
+    assert_eq!(
+        db.get_space(&space.to_string()).unwrap().policy_json,
+        new_policy.to_string()
+    );
+    assert!(!db.space_member_can_read(&space.to_string(), OTHER).unwrap());
+    assert!(
+        db.get_space_record(
+            &space.to_string(),
+            OWNER,
+            "com.atproto.space.policy",
+            "self"
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        db.get_space_record(
+            &space.to_string(),
+            OWNER,
+            "com.atproto.memberspace.member",
+            OTHER
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        db.list_space_writers(&space.to_string(), "", 10)
+            .unwrap()
+            .iter()
+            .any(|writer| writer.repo == OTHER && writer.repo_rev.is_none())
+    );
 }
 
 #[test]

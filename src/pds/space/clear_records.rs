@@ -16,6 +16,7 @@ use axum::{
 use serde::Deserialize;
 
 use super::repo_common::*;
+use crate::pds::oauth::space_permission::SpaceOperation;
 use crate::pds::server::PdsState;
 
 const ENDPOINT: &str = "com.atproto.space.clearRecords";
@@ -36,7 +37,15 @@ pub async fn clear_records(
     Json(body): Json<ClearRecordsRequest>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) = match authorize_writer(&state, &headers, ENDPOINT, &body.space, &body.repo)
+    let (space, repo) = match authorize_writer(
+        &state,
+        &headers,
+        ENDPOINT,
+        &body.space,
+        &body.repo,
+        &[SpaceOperation::Delete("*")],
+    )
+    .await
     {
         Ok(v) => v,
         Err(response) => return response,

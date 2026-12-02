@@ -36,6 +36,7 @@ use crate::{
 
 const CREATE: &str = "com.atproto.space.createSpace";
 const GET: &str = "com.atproto.space.getSpace";
+const UPDATE: &str = "com.atproto.space.updateSpace";
 const PERSONAL: &str = "com.atproto.personalspace.policy";
 const MEMBER: &str = "com.atproto.memberspace.policy";
 const MANAGED: &str = "com.atproto.managedspace.policy";
@@ -45,6 +46,12 @@ pub struct CreateRequest {
     #[serde(rename = "spaceType")]
     space_type: String,
     skey: Option<String>,
+    policy: Value,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateRequest {
+    space: String,
     policy: Value,
 }
 
@@ -163,7 +170,7 @@ pub(super) fn authorize(
                 SpaceOperation::Read => {
                     params.append_pair("action", "read");
                 }
-                SpaceOperation::ReadSelf => {
+                SpaceOperation::ReadSelf | SpaceOperation::ReadSelfCollection(_) => {
                     params.append_pair("action", "read_self");
                 }
                 SpaceOperation::Create(collection)
@@ -482,6 +489,88 @@ pub async fn get_current_space(
     Json(json!({ "space": space.to_string(), "policy": policy })).into_response()
 }
 
+pub async fn update_current_space(
+    State(state): State<Arc<PdsState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<UpdateRequest>,
+) -> Response {
+    count_request(&state, &headers, addr, UPDATE);
+    if !is_spaces_enabled(&state) {
+        return spaces_disabled_response();
+    }
+    let Some(space) = SpaceUri::from_string(&body.space) else {
+        return xrpc_error(StatusCode::BAD_REQUEST, "InvalidRequest", "Invalid space");
+    };
+    let auth = match authenticate(&state, &headers, "POST", UPDATE) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    if let Err(response) = authorize(&auth, &space, SpaceOperation::ManageUpdate) {
+        return response;
+    }
+    match state.db.get_config_property_bool("UserIsActive") {
+        Ok(false) => {
+            return xrpc_error(
+                StatusCode::BAD_REQUEST,
+                "RepoDeactivated",
+                "Account is deactivated",
+            );
+        }
+        Ok(true) | Err(PdsDbError::ConfigPropertyNotFound(_)) => {}
+        Err(error) => {
+            state
+                .log
+                .error(&format!("[SPACE] failed to read account status: {error}"));
+            return xrpc_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "InternalServerError",
+                "Failed to check account status",
+            );
+        }
+    }
+    let policy = match normalize_policy(&body.policy) {
+        Ok(policy) => policy,
+        Err(message) => return xrpc_error(StatusCode::BAD_REQUEST, "UnsupportedPolicy", message),
+    };
+    let record = if policy["publishPolicy"].as_bool() == Some(true) {
+        match parse_json_to_dag_cbor(
+            &json!({ "$type": "com.atproto.space.policy", "policy": policy }),
+        ) {
+            Ok(record) => Some(record),
+            Err(error) => {
+                state
+                    .log
+                    .error(&format!("[SPACE] policy serialization failed: {error}"));
+                return xrpc_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "InternalServerError",
+                    "Failed to serialize policy",
+                );
+            }
+        }
+    } else {
+        None
+    };
+    match state
+        .db
+        .update_space_policy(&space, &policy.to_string(), record)
+    {
+        Ok(()) => Json(json!({})).into_response(),
+        Err(PdsDbError::SpaceNotFound(_)) => {
+            xrpc_error(StatusCode::BAD_REQUEST, "SpaceNotFound", "Space not found")
+        }
+        Err(error) => {
+            state.log.error(&format!("[SPACE] update failed: {error}"));
+            xrpc_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "InternalServerError",
+                "Failed to update space",
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,7 +837,7 @@ mod tests {
             &state,
             "GET",
             "com.atproto.space.getRecord",
-            "atproto repo:*",
+            "space:space.priiv.posts?action=read_self",
         );
         let result = super::super::repo_common::authorize_reader(
             &state,
@@ -756,7 +845,9 @@ mod tests {
             "com.atproto.space.getRecord",
             &space,
             &repo,
-        );
+            crate::pds::oauth::space_permission::SpaceOperation::ReadSelf,
+        )
+        .await;
         assert!(result.is_ok());
     }
 
@@ -895,10 +986,14 @@ mod tests {
         let repo = Some("did:example:alice".to_string());
         let (_dir, state, _) = setup();
         let headers = oauth_headers(&state, "GET", method, "space:space.priiv.posts?action=read_self");
-        assert!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo).await.is_ok());
+        assert!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo, None).await.is_ok());
         let (_dir, state, _) = setup();
         let headers = oauth_headers(&state, "GET", method, "space:space.priiv.posts?action=create");
-        assert_eq!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo).await.err().unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo, None).await.err().unwrap().status(), StatusCode::FORBIDDEN);
+        let (_dir, state, _) = setup();
+        let headers = oauth_headers(&state, "GET", method, "space:space.priiv.posts?action=read_self&collection=com.example.posts");
+        assert!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo, Some("com.example.posts")).await.is_ok());
+        assert_eq!(super::super::sync_read_auth::authorize_repo_read(&state, &headers, method, &space, &repo, Some("com.example.comments")).await.err().unwrap().status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

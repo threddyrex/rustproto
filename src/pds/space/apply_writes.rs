@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use super::repo_common::*;
 use crate::pds::db::{MAX_SPACE_WRITES, SpaceWrite, SpaceWriteResult};
+use crate::pds::oauth::space_permission::SpaceOperation;
 use crate::pds::server::PdsState;
 use crate::pds::user_repo::UserRepo;
 
@@ -107,19 +108,49 @@ pub async fn apply_writes(
     Json(body): Json<ApplyWritesRequest>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) = match authorize_writer(&state, &headers, ENDPOINT, &body.space, &body.repo)
-    {
-        Ok(v) => v,
-        Err(response) => return response,
-    };
     let Some(writes) = &body.writes else {
         return bad_request("Missing required parameter: writes");
     };
     if writes.len() > MAX_SPACE_WRITES {
         return bad_request(&format!("Too many writes. Max: {}", MAX_SPACE_WRITES));
     }
+    if writes.is_empty() {
+        return bad_request("At least one write is required");
+    }
+    let mut operations = Vec::with_capacity(writes.len());
+    for (index, operation) in writes.iter().enumerate() {
+        let collection = match field(operation, "collection", index) {
+            Ok(collection) => collection,
+            Err(response) => return response,
+        };
+        let scoped = match operation.get("$type").and_then(Value::as_str) {
+            Some(CREATE) => SpaceOperation::Create(collection),
+            Some(UPDATE) => SpaceOperation::Update(collection),
+            Some(DELETE) => SpaceOperation::Delete(collection),
+            _ => {
+                return bad_request(&format!(
+                    "writes[{}]: unknown write type",
+                    index
+                ));
+            }
+        };
+        operations.push(scoped);
+    }
     let writes = match parse_writes(writes) {
         Ok(w) => w,
+        Err(response) => return response,
+    };
+    let (space, repo) = match authorize_writer(
+        &state,
+        &headers,
+        ENDPOINT,
+        &body.space,
+        &body.repo,
+        &operations,
+    )
+    .await
+    {
+        Ok(v) => v,
         Err(response) => return response,
     };
 

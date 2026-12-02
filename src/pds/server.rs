@@ -199,6 +199,7 @@ impl PdsRunner {
             .route("/xrpc/com.atproto.sync.subscribeRepos", axum::routing::get(xrpc::subscribe_repos))
             // Permissioned spaces
             .route("/xrpc/com.atproto.space.createSpace", axum::routing::post(space::create_current_space))
+            .route("/xrpc/com.atproto.space.updateSpace", axum::routing::post(space::update_current_space))
             .route("/xrpc/com.atproto.space.getSpace", axum::routing::get(space::get_current_space))
             .route("/xrpc/com.atproto.space.getDelegationToken", axum::routing::get(space::get_delegation_token))
             .route("/xrpc/com.atproto.space.authorizeSpaceSync", axum::routing::post(space::authorize_space_sync))
@@ -224,6 +225,7 @@ impl PdsRunner {
             .route("/xrpc/com.atproto.space.unregisterNotify", axum::routing::post(space::unregister_notify))
             .route("/xrpc/com.atproto.memberspace.putMembers", axum::routing::post(space::put_members))
             .route("/xrpc/com.atproto.memberspace.removeMembers", axum::routing::post(space::remove_members))
+            .route("/xrpc/com.atproto.memberspace.listMembers", axum::routing::get(space::list_members))
             // Simplespace management
             .route("/xrpc/com.atproto.simplespace.createSpace", axum::routing::post(space::create_space))
             .route("/xrpc/com.atproto.simplespace.getSpace", axum::routing::get(space::get_space))

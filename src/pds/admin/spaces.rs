@@ -96,9 +96,9 @@ fn load_dashboard(conn: &Connection) -> rusqlite::Result<Dashboard> {
     Ok(Dashboard {
         spaces: query_rows(
             conn,
-            "SELECT Uri, OwnerDid, SpaceType, Skey, PolicyJson, AppAccessJson, CreatedDate
+            "SELECT Uri, OwnerDid, SpaceType, Skey, PolicyJson, CreatedDate
              FROM Space ORDER BY CreatedDate DESC, Uri",
-            7,
+            6,
         )?,
         repos: query_rows(
             conn,
@@ -181,14 +181,13 @@ fn table(title: &str, description: &str, headings: &[&str], rows: &[Vec<String>]
 fn build_page(hostname: &str, data: &Dashboard) -> String {
     let spaces = table(
         "Managed spaces",
-        "Spaces managed by this PDS and their access configuration.",
+        "Spaces managed by this PDS and their current policy configuration.",
         &[
             "Space URI",
             "Owner DID",
             "Type",
             "Key",
             "Policy",
-            "App access",
             "Created",
         ],
         &data.spaces,
