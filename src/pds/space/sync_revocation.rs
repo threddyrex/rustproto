@@ -29,21 +29,10 @@ pub struct RevocationRequest {
     credentials: Vec<String>,
 }
 
-fn table(conn: &rusqlite::Connection) -> Result<(), PdsDbError> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS SpaceCredentialRevocation (
-        Space TEXT NOT NULL, Jti TEXT NOT NULL, Expires INTEGER NOT NULL,
-        PRIMARY KEY (Space, Jti)
-    );",
-    )?;
-    Ok(())
-}
-
 pub fn is_revoked(db: &PdsDb, space: &str, jti: &str) -> Result<bool, PdsDbError> {
     use rusqlite::OptionalExtension;
     let conn = db.get_connection()?;
     conn.busy_timeout(Duration::from_secs(10))?;
-    table(&conn)?;
     Ok(conn.query_row(
         "SELECT 1 FROM SpaceCredentialRevocation WHERE Space = ?1 AND Jti = ?2 AND Expires > ?3",
         rusqlite::params![space, jti, chrono::Utc::now().timestamp()],
@@ -55,7 +44,6 @@ pub(super) fn revoke(db: &PdsDb, space: &str, credentials: &[String]) -> Result<
     let mut conn = db.get_connection()?;
     conn.busy_timeout(Duration::from_secs(10))?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    table(&tx)?;
     let now = chrono::Utc::now().timestamp();
     tx.execute(
         "DELETE FROM SpaceCredentialRevocation WHERE Expires <= ?1",

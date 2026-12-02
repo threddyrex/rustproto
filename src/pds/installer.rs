@@ -129,6 +129,7 @@ impl Installer {
         PdsDb::create_table_passkey_challenge(&conn, log)?;
         PdsDb::create_table_statistic(&conn, log)?;
         PdsDb::create_table_space(&conn, log)?;
+        PdsDb::create_tables_space_access(&conn, log)?;
         PdsDb::create_table_space_notify_registration(&conn, log)?;
         PdsDb::reset_legacy_space_data(&conn, log)?;
         PdsDb::create_tables_space_repo(&conn, log)?;
