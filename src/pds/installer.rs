@@ -13,7 +13,7 @@ use rand::Rng;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::db::{DbRepoCommit, DbRepoHeader, PdsDb, PdsDbError, SqliteDb};
+use super::db::{DbRepoCommit, DbRepoHeader, PdsDb, PdsDbError, SqliteDb, create_sync_tables};
 use super::user_repo::{ApplyWritesOperation, UserRepo, parse_json_to_dag_cbor, write_type};
 use crate::fs::LocalFileSystem;
 use crate::log::Logger;
@@ -132,6 +132,7 @@ impl Installer {
         PdsDb::create_table_space_notify_registration(&conn, log)?;
         PdsDb::reset_legacy_space_data(&conn, log)?;
         PdsDb::create_tables_space_repo(&conn, log)?;
+        create_sync_tables(&conn)?;
         PdsDb::create_table_config_property(&conn, log)?;
 
         log.info("Database installation complete.");

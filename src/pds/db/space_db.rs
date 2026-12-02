@@ -355,7 +355,6 @@ impl PdsDb {
         let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut conn = self.get_space_write_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::space_sync_db::create_sync_tables(&tx)?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS SpaceMember (
             Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
             PRIMARY KEY (Space, Did)
@@ -483,7 +482,6 @@ impl PdsDb {
         let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut conn = self.get_space_write_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::space_sync_db::create_sync_tables(&tx)?;
         let inserted = tx.execute(
             "INSERT INTO Space (Uri, OwnerDid, SpaceType, Skey, PolicyJson, AppAccessJson, CreatedDate)
              VALUES (?1, ?2, ?3, ?4, ?5, '{}', ?6) ON CONFLICT(Uri) DO NOTHING",
@@ -1339,7 +1337,6 @@ impl PdsDb {
     ) -> Result<(), PdsDbError> {
         let mut conn = self.get_space_write_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::space_sync_db::create_sync_tables(&tx)?;
         tx.execute(
             "DELETE FROM SpaceRepoNotice WHERE Space = ?1 AND Repo = ?2 AND RepoRev = ?3",
             params![space, repo, repo_rev],

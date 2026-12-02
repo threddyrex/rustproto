@@ -27,7 +27,7 @@ pub struct SyncDelivery {
     pub deadline: i64,
 }
 
-pub(super) fn create_sync_tables(conn: &Connection) -> Result<(), PdsDbError> {
+pub(crate) fn create_sync_tables(conn: &Connection) -> Result<(), PdsDbError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS SpaceSyncWriter (
             Space TEXT NOT NULL, Repo TEXT NOT NULL, RepoRev TEXT, Data BLOB,
@@ -139,7 +139,6 @@ impl PdsDb {
         let mut conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        create_sync_tables(&tx)?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM Space WHERE Uri=?1)",
             [space],
@@ -168,7 +167,6 @@ impl PdsDb {
     ) -> Result<bool, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM SpaceSyncRegistration WHERE Space=?1 AND Endpoint=?2 AND Token=?3)",
             params![space, endpoint, token], |r| r.get(0))?)
@@ -183,7 +181,6 @@ impl PdsDb {
         let mut conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        create_sync_tables(&tx)?;
         tx.execute(
             "DELETE FROM SpaceSyncRegistration WHERE Space=?1 AND Endpoint=?2 AND Token=?3",
             params![space, endpoint, token],
@@ -199,7 +196,6 @@ impl PdsDb {
     pub fn acquire_sync_lease(&self, owner: &str, now: i64) -> Result<bool, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         Ok(conn.execute(
             "INSERT INTO SpaceSyncLease (Id, Owner, Expires) VALUES (1,?1,?2)
             ON CONFLICT(Id) DO UPDATE SET Owner=excluded.Owner, Expires=excluded.Expires
@@ -211,7 +207,6 @@ impl PdsDb {
     pub fn due_sync_deliveries(&self, now: i64) -> Result<Vec<SyncDelivery>, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         let mut stmt = conn.prepare(
             "SELECT Id, Space, Endpoint, Token, Kind, UpdateJson, Attempts, Deadline
              FROM SpaceSyncDelivery WHERE RetryAt<=?1 ORDER BY Id LIMIT 5",
@@ -278,7 +273,6 @@ impl PdsDb {
     pub fn is_space_deleted(&self, space: &str) -> Result<bool, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM SpaceSyncDeleted WHERE Space=?1)",
             [space],
@@ -290,7 +284,6 @@ impl PdsDb {
         let mut conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        create_sync_tables(&tx)?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM Space WHERE Uri=?1 AND OwnerDid=?2)",
             params![space, owner],
@@ -386,7 +379,6 @@ impl PdsDb {
     pub fn due_repo_notices(&self, now: i64) -> Result<Vec<super::DbSpaceRepoNotice>, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         let mut stmt = conn.prepare(
             "SELECT n.Space,n.Repo,n.RepoRev,n.Data,COALESCE(r.Attempts,0),n.CreatedDate
             FROM SpaceRepoNotice n LEFT JOIN SpaceRepoNoticeRetry r
@@ -432,7 +424,6 @@ impl PdsDb {
         let mut conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        create_sync_tables(&tx)?;
         let current: Option<String> = tx
             .query_row("SELECT PolicyJson FROM Space WHERE Uri=?1", [space], |r| {
                 r.get(0)
@@ -508,7 +499,6 @@ impl PdsDb {
         let mut conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        create_sync_tables(&tx)?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM Space WHERE Uri=?1)",
             [space],
@@ -530,7 +520,6 @@ impl PdsDb {
     ) -> Result<Vec<SpaceWriter>, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         let mut stmt = conn.prepare(
             "SELECT Repo, CASE WHEN Removed=1 THEN NULL ELSE RepoRev END,
              CASE WHEN Removed=1 THEN NULL ELSE Data END, SpaceRev FROM SpaceSyncWriter
@@ -550,7 +539,6 @@ impl PdsDb {
     pub fn current_space_rev(&self, space: &str) -> Result<Option<String>, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        create_sync_tables(&conn)?;
         Ok(conn.query_row(
             "SELECT MAX(SpaceRev) FROM SpaceSyncWriter WHERE Space=?1",
             [space],
