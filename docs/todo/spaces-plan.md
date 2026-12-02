@@ -10,6 +10,47 @@ This is an implementation plan, not a claim that the features below exist.
 Sizes are relative effort estimates, not calendar commitments. Large steps
 should be split into several changes at the checkpoints listed.
 
+## Implementation status and remaining work (December 1, 2026)
+
+This snapshot describes the rustproto implementation, not end-to-end support in
+Priiv. The plan remains the compatibility target; landing a handler or shared
+primitive does not by itself mean the corresponding step is complete.
+
+**Largely implemented:** Steps 1–5 have their standalone hash, repo-state,
+STAR-profile, signature, KEM, and response-MAC modules. Step 6 has repo
+persistence, transactional record operations, read/write handlers, blob
+references, and the notification outbox. The clean-state install path clears
+legacy Spaces data and leaves the feature disabled by default. Parts of Steps
+8–9 are also present: `authorizeSpaceSync`, credential verification and
+revocation, writer tracking, registration confirmation, and notification
+delivery.
+
+**Remaining implementation work:**
+
+- **Step 7 — complete current policies and permissions.** Add `updateSpace`
+  and `listMembers`; finish lifecycle and published-configuration record
+  behavior. Apply the `space:` scope matcher to every repo read/write path,
+  including action and collection checks, and resolve omitted collections from
+  the live space-type declaration. Make member and managed-policy decisions
+  consistent across repo writes, reads, credential issuance, and writer
+  updates. Managed-policy repo authorization is still explicitly unimplemented
+  in the shared repo authorization helper.
+- **Steps 8–9 — finish the protocol cutover.** Retire the legacy
+  `getSpaceCredential` DPoP flow and the old `simplespace`, `registerNotify`,
+  and `unregisterNotify` routes; use the current authorization and notification
+  flows consistently. Build the planned minimal syncer harness for writer
+  discovery, checkpointing, oplog application, and recovery. Decide whether
+  repo notices should be discarded after the current 24-hour retry window or
+  retained to meet the plan's durable-notice requirement.
+- **Step 10 — finish discovery and operations.** Implement paginated
+  `listSpaces`, complete `atproto_kem` recommended-credential/PLC integration,
+  and expose the planned operational status for revocations and KEM
+  publication readiness. Keep the alpha capability indicator gated on
+  end-to-end sign-off.
+
+The plan's intentionally excluded first-target work—such as a production
+syncer/AppView and a Spaces UI—is not part of this backlog.
+
 ## Plan-wide instructions
 
 - Place code by responsibility: reusable protocol types and algorithms outside
