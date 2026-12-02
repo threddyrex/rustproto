@@ -88,12 +88,9 @@ async fn verify_service(
     let (Some(header), Some(payload)) = (parse(parts[0]), parse(parts[1])) else {
         return Err(invalid());
     };
-    let aud = payload["aud"].as_str();
     if payload["iss"].as_str() != Some(issuer)
-        || !(aud == Some(audience) || aud == Some(format!("{audience}#atproto_pds").as_str()))
-        || payload
-            .get("lxm")
-            .is_some_and(|v| v.as_str() != Some(NOTIFY))
+        || payload["aud"].as_str() != Some(format!("{audience}#atproto_pds").as_str())
+        || payload["lxm"].as_str() != Some(NOTIFY)
         || payload["exp"]
             .as_i64()
             .is_none_or(|v| v <= chrono::Utc::now().timestamp())

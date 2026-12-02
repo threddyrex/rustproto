@@ -229,15 +229,21 @@ impl PdsDb {
     pub fn finish_sync_delivery(
         &self,
         delivery: &SyncDelivery,
-        abandon: bool,
+        retire_registration: bool,
     ) -> Result<(), PdsDbError> {
         let mut conn = self.get_connection()?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let deleted = tx.execute("DELETE FROM SpaceSyncDelivery WHERE Id=?1", [delivery.id])?;
-        if deleted != 0 && abandon && delivery.kind == "expired" {
-            tx.execute("DELETE FROM SpaceSyncRegistration WHERE Space=?1 AND Endpoint=?2 AND Token=?3 AND Expires<=?4",
-                params![delivery.space,delivery.endpoint,delivery.token,chrono::Utc::now().timestamp()])?;
+        if deleted != 0 && retire_registration {
+            tx.execute(
+                "DELETE FROM SpaceSyncRegistration WHERE Space=?1 AND Endpoint=?2 AND Token=?3",
+                params![delivery.space, delivery.endpoint, delivery.token],
+            )?;
+            tx.execute(
+                "DELETE FROM SpaceSyncDelivery WHERE Space=?1 AND Endpoint=?2 AND Token=?3",
+                params![delivery.space, delivery.endpoint, delivery.token],
+            )?;
         }
         tx.commit()?;
         Ok(())

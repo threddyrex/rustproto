@@ -79,19 +79,6 @@ async fn run_batch(state: &Arc<PdsState>, owner: &str) -> Result<(), String> {
                 state
                     .log
                     .info(&format!("[SPACE] Repo notification will retry: {message}"));
-                let created = chrono::DateTime::parse_from_rfc3339(&notice.created_date)
-                    .map_err(|e| format!("Invalid repo notice timestamp: {e}"))?
-                    .timestamp();
-                if chrono::Utc::now().timestamp() >= created + 24 * 3600 {
-                    state
-                        .log
-                        .info("[SPACE] Repo notification expired after 24 hours");
-                    state
-                        .db
-                        .delete_space_repo_notice(&notice.space, &notice.repo, &notice.repo_rev)
-                        .map_err(|e| e.to_string())?;
-                    continue;
-                }
                 let delay = 60i64
                     .saturating_mul(1i64 << notice.attempts.min(6))
                     .min(3600);
@@ -140,9 +127,11 @@ async fn run_batch(state: &Arc<PdsState>, owner: &str) -> Result<(), String> {
                     .log
                     .info(&format!("[SPACE] Sync notification failed: {message}"));
                 if delivery.kind == "update" || !retryable || now >= delivery.deadline {
+                    let retire_registration =
+                        !retryable || (delivery.kind != "update" && now >= delivery.deadline);
                     state
                         .db
-                        .finish_sync_delivery(&delivery, delivery.kind == "expired")
+                        .finish_sync_delivery(&delivery, retire_registration)
                         .map_err(|e| e.to_string())?;
                 } else {
                     let delays = [60, 600, 3600, 21600, 43200];
@@ -282,7 +271,10 @@ mod tests {
             installer::Installer,
             user_repo::parse_json_to_dag_cbor,
         },
-        space::{create_space_sig_headers, p256_did_key},
+        space::{
+            MacProfile, ResponseMac, create_space_sig_headers, encapsulate, format_mac_request,
+            p256_did_key, read_verified_repo_star, verify_commit_mac,
+        },
     };
     use axum::{
         Json,
@@ -294,6 +286,216 @@ mod tests {
     static LOG: std::sync::LazyLock<Logger> = std::sync::LazyLock::new(Logger::default_logger);
     const DID: &str = "did:example:alice";
     const SPACE: &str = "at:space/did:example:alice/space.priiv.posts/followers";
+
+    async fn pull_snapshot(
+        state: &Arc<PdsState>,
+        credential: &str,
+        credential_key: &SigningKey,
+        mirror: &mut rusqlite::Connection,
+        previous_cursor: &str,
+        next_cursor: &str,
+    ) {
+        let kem_key = crate::pds::kem_key::ensure_kem_key(&state.db).unwrap();
+        let encapsulation = encapsulate(&kem_key).unwrap();
+        let mut headers = HeaderMap::new();
+        create_space_sig_headers(
+            &format!("Atproto-Space-Credential {credential}"),
+            DID,
+            credential_key,
+        )
+        .unwrap()
+        .apply(&mut headers)
+        .unwrap();
+        headers.insert(
+            "accept-signature",
+            format_mac_request(MacProfile::Commit, &encapsulation.key_share)
+                .unwrap()
+                .parse()
+                .unwrap(),
+        );
+        let query = serde_json::from_value(json!({"space":SPACE,"repo":DID})).unwrap();
+        let response = super::super::get_space_repo::get_space_repo(
+            State(state.clone()),
+            ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+            headers,
+            Query(query),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let (_, records) = read_verified_repo_star(
+            &bytes[..],
+            DID,
+            SPACE,
+            &ResponseMac {
+                headers: &parts.headers,
+                key_share: &encapsulation.key_share,
+                secret: encapsulation.secret.as_bytes(),
+            },
+        )
+        .unwrap();
+
+        let tx = mirror
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute(
+            "DELETE FROM SyncerRecord WHERE Space=?1 AND Repo=?2",
+            rusqlite::params![SPACE, DID],
+        )
+        .unwrap();
+        for record in records {
+            tx.execute(
+                "INSERT INTO SyncerRecord (Space,Repo,Path,Value) VALUES (?1,?2,?3,?4)",
+                rusqlite::params![
+                    SPACE,
+                    DID,
+                    format!("{}/{}", record.collection, record.rkey),
+                    record.bytes
+                ],
+            )
+            .unwrap();
+        }
+        let changed = tx
+            .execute(
+                "INSERT INTO SyncerCheckpoint (Space,Cursor) VALUES (?1,?3)
+                 ON CONFLICT(Space) DO UPDATE SET Cursor=excluded.Cursor
+                 WHERE SyncerCheckpoint.Cursor=?2",
+                rusqlite::params![SPACE, previous_cursor, next_cursor],
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "checkpoint must advance from the observed cursor");
+        tx.commit().unwrap();
+    }
+
+    fn headers_for_credential(
+        credential: &str,
+        audience: &str,
+        credential_key: &SigningKey,
+    ) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        create_space_sig_headers(
+            &format!("Atproto-Space-Credential {credential}"),
+            audience,
+            credential_key,
+        )
+        .unwrap()
+        .apply(&mut headers)
+        .unwrap();
+        headers
+    }
+
+    async fn apply_oplog_pages(
+        state: &Arc<PdsState>,
+        credential: &str,
+        credential_key: &SigningKey,
+        mirror: &mut rusqlite::Connection,
+        since: &str,
+        previous_space_cursor: &str,
+        next_space_cursor: &str,
+        expected_commit: &crate::space::SpaceCommit,
+    ) -> usize {
+        let kem_key = crate::pds::kem_key::ensure_kem_key(&state.db).unwrap();
+        let mut cursor: Option<String> = None;
+        let mut operations = Vec::new();
+        let mut pages = 0;
+        loop {
+            let encapsulation = encapsulate(&kem_key).unwrap();
+            let mut headers = headers_for_credential(credential, DID, credential_key);
+            headers.insert(
+                "accept-signature",
+                format_mac_request(MacProfile::Commit, &encapsulation.key_share)
+                    .unwrap()
+                    .parse()
+                    .unwrap(),
+            );
+            let mut query = json!({
+                "space":SPACE,
+                "repo":DID,
+                "since":since,
+                "limit":1
+            });
+            if let Some(cursor) = &cursor {
+                query["cursor"] = json!(cursor);
+            }
+            let response = super::super::list_repo_ops::list_repo_ops(
+                State(state.clone()),
+                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+                headers,
+                Query(serde_json::from_value(query).unwrap()),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let (parts, body) = response.into_parts();
+            let body: Value = serde_json::from_slice(
+                &axum::body::to_bytes(body, usize::MAX).await.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(body["commit"]["rev"], expected_commit.rev);
+            verify_commit_mac(
+                &ResponseMac {
+                    headers: &parts.headers,
+                    key_share: &encapsulation.key_share,
+                    secret: encapsulation.secret.as_bytes(),
+                },
+                expected_commit,
+            )
+            .unwrap();
+            operations.extend(body["ops"].as_array().unwrap().iter().cloned());
+            pages += 1;
+            match body["cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_string()),
+                None => break,
+            }
+        }
+
+        let tx = mirror
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        for operation in operations {
+            let path = format!(
+                "{}/{}",
+                operation["collection"].as_str().unwrap(),
+                operation["rkey"].as_str().unwrap()
+            );
+            match operation["cid"].as_str() {
+                Some(_) => {
+                    let value = crate::pds::user_repo::parse_json_to_dag_cbor(
+                        &operation["value"],
+                    )
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                    tx.execute(
+                        "INSERT INTO SyncerRecord (Space,Repo,Path,Value) VALUES (?1,?2,?3,?4)
+                         ON CONFLICT(Space,Repo,Path) DO UPDATE SET Value=excluded.Value",
+                        rusqlite::params![SPACE, DID, path, value],
+                    )
+                    .unwrap();
+                }
+                None => {
+                    tx.execute(
+                        "DELETE FROM SyncerRecord WHERE Space=?1 AND Repo=?2 AND Path=?3",
+                        rusqlite::params![SPACE, DID, path],
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        assert_eq!(
+            tx.execute(
+                "INSERT INTO SyncerCheckpoint (Space,Cursor) VALUES (?1,?3)
+                 ON CONFLICT(Space) DO UPDATE SET Cursor=excluded.Cursor
+                 WHERE SyncerCheckpoint.Cursor=?2",
+                rusqlite::params![SPACE, previous_space_cursor, next_space_cursor],
+            )
+            .unwrap(),
+            1,
+            "checkpoint advances only after the terminal oplog page"
+        );
+        tx.commit().unwrap();
+        pages
+    }
 
     #[tokio::test]
     async fn local_commit_reaches_authenticated_writer_listing() {
@@ -390,6 +592,45 @@ mod tests {
             body["repos"][0]["$type"],
             "com.atproto.space.defs#repoWrite"
         );
+        let first_cursor = body["cursor"].as_str().unwrap().to_string();
+        let mirror_path = dir.path().join("syncer.db");
+        let mut mirror = rusqlite::Connection::open(&mirror_path).unwrap();
+        mirror
+            .execute_batch(
+                "CREATE TABLE SyncerRecord (
+                    Space TEXT NOT NULL, Repo TEXT NOT NULL, Path TEXT NOT NULL, Value BLOB NOT NULL,
+                    PRIMARY KEY (Space, Repo, Path)
+                );
+                CREATE TABLE SyncerCheckpoint (Space TEXT PRIMARY KEY, Cursor TEXT NOT NULL);",
+            )
+            .unwrap();
+        pull_snapshot(
+            &state,
+            &credential,
+            &credential_key,
+            &mut mirror,
+            "",
+            &first_cursor,
+        )
+        .await;
+        assert_eq!(
+            mirror
+                .query_row("SELECT COUNT(*) FROM SyncerRecord", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        drop(mirror);
+        let mut mirror = rusqlite::Connection::open(&mirror_path).unwrap();
+        assert_eq!(
+            mirror
+                .query_row(
+                    "SELECT Cursor FROM SyncerCheckpoint WHERE Space=?1",
+                    [SPACE],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            first_cursor
+        );
         let query = serde_json::from_value(json!({"space":SPACE,"cursor":body["cursor"]})).unwrap();
         let response = super::super::writer_sync::list_writers(
             State(state.clone()),
@@ -424,6 +665,23 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
+        let second_commit = state
+            .db
+            .apply_space_writes(
+                &space,
+                DID,
+                vec![SpaceWrite::Create {
+                    collection: "space.priiv.post".into(),
+                    rkey: "two".into(),
+                    record: parse_json_to_dag_cbor(
+                        &json!({"$type":"space.priiv.post","text":"second"}),
+                    )
+                    .unwrap(),
+                }],
+            )
+            .unwrap()
+            .commit
+            .unwrap();
         let token = sign_service_auth_token(
             &private,
             DID,
@@ -443,7 +701,43 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        let next = crate::pds::db::next_space_rev(Some(&commit.rev));
+        let invalid_tokens = [
+            sign_service_auth_token(
+                &private,
+                DID,
+                DID,
+                Some("com.atproto.space.notifyRepoUpdate"),
+                60,
+            )
+            .unwrap(),
+            sign_service_auth_token(
+                &private,
+                DID,
+                &format!("{DID}#atproto_pds"),
+                None,
+                60,
+            )
+            .unwrap(),
+        ];
+        for token in invalid_tokens {
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            let update = serde_json::from_value(json!({
+                "space":SPACE,
+                "repo":DID,
+                "repoRev":crate::pds::db::next_space_rev(Some(&commit.rev)),
+                "data":{"$bytes":STANDARD_NO_PAD.encode([7u8;32])}
+            }))
+            .unwrap();
+            let response = super::super::writer_sync::notify_repo_update(
+                State(state.clone()),
+                addr(),
+                headers,
+                Json(update),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
         let token = sign_service_auth_token(
             &private,
             DID,
@@ -454,7 +748,12 @@ mod tests {
         .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
-        let body = json!({"space":SPACE,"repo":DID,"repoRev":next,"data":{"$bytes":STANDARD_NO_PAD.encode([7u8;32])}});
+        let body = json!({
+            "space":SPACE,
+            "repo":DID,
+            "repoRev":second_commit.rev,
+            "data":{"$bytes":STANDARD_NO_PAD.encode(second_commit.data)}
+        });
         let response = super::super::writer_sync::notify_repo_update(
             State(state.clone()),
             addr(),
@@ -467,7 +766,154 @@ mod tests {
             state.db.list_space_writers(SPACE, "", 100).unwrap()[0]
                 .repo_rev
                 .as_deref(),
-            Some(next.as_str())
+            Some(second_commit.rev.as_str())
+        );
+        let query = serde_json::from_value(json!({"space":SPACE,"cursor":first_cursor})).unwrap();
+        let response = super::super::writer_sync::list_writers(
+            State(state.clone()),
+            addr(),
+            headers_for_credential(&credential, DID, &credential_key),
+            Query(query),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["repos"][0]["repoRev"], second_commit.rev);
+        let second_cursor = body["cursor"].as_str().unwrap().to_string();
+        let page_count = apply_oplog_pages(
+            &state,
+            &credential,
+            &credential_key,
+            &mut mirror,
+            &commit.rev,
+            &first_cursor,
+            &second_cursor,
+            &second_commit,
+        )
+        .await;
+        assert_eq!(page_count, 2, "the harness must read through the empty page");
+        assert_eq!(
+            mirror
+                .query_row("SELECT COUNT(*) FROM SyncerRecord", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        mirror
+            .execute(
+                "DELETE FROM SyncerRecord WHERE Space=?1 AND Repo=?2",
+                rusqlite::params![SPACE, DID],
+            )
+            .unwrap();
+        pull_snapshot(
+            &state,
+            &credential,
+            &credential_key,
+            &mut mirror,
+            &second_cursor,
+            &second_cursor,
+        )
+        .await;
+        assert_eq!(
+            mirror
+                .query_row("SELECT COUNT(*) FROM SyncerRecord", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            2,
+            "a verified STAR snapshot replaces missing local records"
+        );
+
+        assert!(state.db.remove_space_writer(SPACE, DID).unwrap());
+        let query = serde_json::from_value(json!({"space":SPACE,"cursor":second_cursor})).unwrap();
+        let response = super::super::writer_sync::list_writers(
+            State(state.clone()),
+            addr(),
+            headers_for_credential(&credential, DID, &credential_key),
+            Query(query),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            body["repos"][0]["$type"],
+            "com.atproto.space.defs#repoRemoved"
+        );
+        let removal_cursor = body["cursor"].as_str().unwrap();
+        let tx = mirror
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute(
+            "DELETE FROM SyncerRecord WHERE Space=?1 AND Repo=?2",
+            rusqlite::params![SPACE, DID],
+        )
+        .unwrap();
+        assert_eq!(
+            tx.execute(
+                "INSERT INTO SyncerCheckpoint (Space,Cursor) VALUES (?1,?3)
+                 ON CONFLICT(Space) DO UPDATE SET Cursor=excluded.Cursor
+                 WHERE SyncerCheckpoint.Cursor=?2",
+                rusqlite::params![SPACE, second_cursor, removal_cursor],
+            )
+            .unwrap(),
+            1
+        );
+        tx.commit().unwrap();
+        assert_eq!(
+            mirror
+                .query_row("SELECT COUNT(*) FROM SyncerRecord", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(
+            state
+                .db
+                .get_space_repo_export(SPACE, DID)
+                .unwrap()
+                .is_some(),
+            "removing a writer must not delete its source repo"
+        );
+
+        state
+            .db
+            .apply_space_writes(
+                &space,
+                DID,
+                vec![SpaceWrite::Create {
+                    collection: "space.priiv.post".into(),
+                    rkey: "three".into(),
+                    record: parse_json_to_dag_cbor(
+                        &json!({"$type":"space.priiv.post","text":"retry"}),
+                    )
+                    .unwrap(),
+                }],
+            )
+            .unwrap();
+        let old_date = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
+        let conn = state.db.get_connection().unwrap();
+        conn.execute("UPDATE Space SET PolicyJson='{' WHERE Uri=?1", [SPACE])
+            .unwrap();
+        conn.execute(
+            "UPDATE SpaceRepoNotice SET CreatedDate=?2 WHERE Space=?1",
+            rusqlite::params![SPACE, old_date],
+        )
+        .unwrap();
+        drop(conn);
+        run_batch(&state, "worker-one").await.unwrap();
+        assert_eq!(
+            state
+                .db
+                .due_repo_notices(chrono::Utc::now().timestamp() + 61)
+                .unwrap()
+                .len(),
+            1
         );
     }
 
@@ -507,5 +953,35 @@ mod tests {
             .is_ok()
         );
         server.abort();
+    }
+
+    #[test]
+    fn permanent_delivery_rejection_retires_the_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &LOG, false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        let space = SpaceUri::from_string(SPACE).unwrap();
+        let policy = json!({"$type":"com.atproto.personalspace.policy"}).to_string();
+        db.create_space_with_policy_record(&space, &policy, None)
+            .unwrap();
+        let expires = chrono::Utc::now().timestamp() + 3600;
+        db.renew_sync_registration(SPACE, "https://sync.example", "token", expires)
+            .unwrap();
+        db.record_space_writer(SPACE, DID, "234567abcdefg", &[1; 32], &policy)
+            .unwrap();
+        let delivery = db
+            .due_sync_deliveries(chrono::Utc::now().timestamp())
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        db.finish_sync_delivery(&delivery, true).unwrap();
+
+        assert!(
+            !db.has_sync_registration(SPACE, "https://sync.example", "token")
+                .unwrap()
+        );
+        assert!(db.due_sync_deliveries(i64::MAX).unwrap().is_empty());
     }
 }

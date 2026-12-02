@@ -23,7 +23,9 @@ references, and the notification outbox. The clean-state install path clears
 legacy Spaces data and leaves the feature disabled by default. Parts of Steps
 8–9 are also present: `authorizeSpaceSync`, credential verification and
 revocation, writer tracking, registration confirmation, and notification
-delivery.
+delivery. The obsolete `simplespace` and service-ID registration routes are
+retired, and repo notices remain queued through transient outages with capped
+retry backoff.
 
 **Remaining implementation work:**
 
@@ -32,12 +34,12 @@ delivery.
   passwords, so the explicit app-password rejection requirement cannot be
   exercised without adding that authentication model. Priiv interoperability
   also remains unverified.
-- **Steps 8–9 — finish the protocol cutover.** Retire the old `simplespace`,
-  `registerNotify`, and `unregisterNotify` routes; use the current authorization
-  and notification flows consistently. Build the planned minimal syncer
-  harness for writer discovery, checkpointing, oplog application, and recovery.
-  Decide whether repo notices should be discarded after the current 24-hour
-  retry window or retained to meet the plan's durable-notice requirement.
+- **Steps 8–9 — finish the protocol cutover.** Use the current authorization
+  and notification flows consistently. Extend the syncer test harness beyond
+  writer discovery, safe checkpoints, verified snapshots, oplog paging, and
+  removals to cover duplicates, gaps, concurrent writes, cleared/missing repos,
+  legacy-reference normalization, and stale-checkpoint reconciliation. Cross-PDS
+  and reference-PDS interoperability remains unverified.
 - **Step 10 — finish discovery and operations.** Implement paginated
   `listSpaces`, complete `atproto_kem` recommended-credential/PLC integration,
   and expose the planned operational status for revocations and KEM
@@ -77,7 +79,7 @@ space type: the baseline policies are personal, member-based, and managed.
 | `src\pds\installer.rs` and DID/key handling | Provision, publish, and manage the separate KEM key | Planned |
 | `src\pds\background_jobs.rs` and `src\pds\space` | Schedule and execute durable notifications, retries, and cleanup; keep space-specific worker logic with the space service | Registration intent exists; delivery and writer sequencing are planned |
 | `src\pds\server.rs` and `src\pds\admin` | Route registration, feature gating, and operational/admin visibility | Existing routes and admin page need updating |
-| `src\cli` and `tests` | Offline archive tools, a minimal syncer harness, fixtures, and interoperability tests | `InspectStar` exists; upstream STAR interop fixtures and tests, and the syncer harness, are planned. A production syncer/AppView is outside the first target |
+| `src\cli` and `tests` | Offline archive tools, a minimal syncer harness, fixtures, and interoperability tests | `InspectStar` exists; `sync_notifications` tests exercise writer discovery, authenticated snapshot and oplog reads, checkpoint persistence, removal, and STAR recovery. Cross-PDS and upstream interop fixtures remain planned. A production syncer/AppView is outside the first target |
 
 Keep the space-host, repo-host, and syncer roles distinct: a PDS serves the
 first two roles, while a syncer need not be a PDS. Membership is not the same
