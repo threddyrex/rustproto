@@ -636,9 +636,15 @@ fn log_xrpc_request_details(
     log_line(&format!("{} ----------------------------------------", prefix));
 }
 
-/// Handler for fallback app.bsky.*/chat.bsky.* routes.
+fn is_endpoint_allowed_for_proxy(path: &str, allowed_prefixes: &[String]) -> bool {
+    allowed_prefixes
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
+/// Handler for fallback routes that may be proxied based on configured prefixes.
 ///
-/// This is used as the catch-all for app.bsky.* and chat.bsky.* endpoints.
+/// This is used as the catch-all for XRPC endpoints without specific handlers.
 pub async fn app_bsky_fallback(
     State(state): State<Arc<PdsState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -650,15 +656,20 @@ pub async fn app_bsky_fallback(
     let path = uri.path().to_string();
     let query = uri.query().map(|q| format!("?{}", q)).unwrap_or_default();
 
-    // Check if this is an app.bsky or chat.bsky route
-    if path.starts_with("/xrpc/app.bsky.") || path.starts_with("/xrpc/chat.bsky.") {
-        return proxy_to_appview(State(state), method, path, query, headers, body, Some(addr)).await;
+    let allowed_endpoint_prefixes = state
+        .db
+        .get_config_property_list("AtprotoProxyAllowedEndpointPrefixes")
+        .unwrap_or_default();
+
+    if is_endpoint_allowed_for_proxy(&path, &allowed_endpoint_prefixes) {
+        return proxy_to_appview(State(state), method, path, query, headers, body, Some(addr))
+            .await;
     }
 
     // Get caller info for statistics
     let (ip_address, user_agent) = get_caller_info(&headers, Some(addr));
 
-    // For non-app.bsky routes, return 501 Not Implemented
+    // For routes outside the configured proxy prefixes, return 501 Not Implemented
     let stat_key = StatisticKey {
         name: "501 Not Implemented".to_string(),
         ip_address,
@@ -678,4 +689,34 @@ pub async fn app_bsky_fallback(
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_is_proxied_only_when_path_matches_configured_prefix() {
+        let allowed_prefixes = vec![
+            "/xrpc/app.bsky.".to_string(),
+            "/xrpc/chat.bsky.".to_string(),
+        ];
+
+        assert!(is_endpoint_allowed_for_proxy(
+            "/xrpc/app.bsky.feed.getTimeline",
+            &allowed_prefixes
+        ));
+        assert!(is_endpoint_allowed_for_proxy(
+            "/xrpc/chat.bsky.convo.getConvo",
+            &allowed_prefixes
+        ));
+        assert!(!is_endpoint_allowed_for_proxy(
+            "/xrpc/com.atproto.repo.createRecord",
+            &allowed_prefixes
+        ));
+        assert!(!is_endpoint_allowed_for_proxy(
+            "/xrpc/app.bsky.feed.getTimeline",
+            &[]
+        ));
+    }
 }
