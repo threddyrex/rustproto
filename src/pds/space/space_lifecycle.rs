@@ -50,6 +50,7 @@ pub struct CreateRequest {
 
 #[derive(Deserialize)]
 pub struct GetParams {
+    #[serde(default)]
     space: String,
 }
 
@@ -386,6 +387,16 @@ pub async fn get_current_space(
     headers: HeaderMap,
     Query(params): Query<GetParams>,
 ) -> Response {
+    if params.space.is_empty() {
+        state
+            .log
+            .info("[SPACE] [GET] denied reason=missing_space_parameter");
+        return xrpc_error(
+            StatusCode::BAD_REQUEST,
+            "InvalidRequest",
+            "Missing required parameter: space",
+        );
+    }
     count_request(&state, &headers, addr, GET);
     if !is_spaces_enabled(&state) {
         state.log.info("[SPACE] [GET] denied reason=spaces_disabled");
@@ -402,7 +413,10 @@ pub async fn get_current_space(
         }
     };
     let Some(space) = SpaceUri::from_string(&params.space) else {
-        state.log.info("[SPACE] [GET] denied reason=invalid_space_uri");
+        state.log.info(&format!(
+            "[SPACE] [GET] denied reason=invalid_space_uri space={:?}",
+            params.space
+        ));
         return xrpc_error(
             StatusCode::BAD_REQUEST,
             "InvalidRequest",
@@ -680,6 +694,21 @@ mod tests {
     #[tokio::test]
     async fn missing_space_and_disabled_feature_are_reported() {
         let (_dir, state, headers) = setup();
+        let response = get_current_space(
+            State(state.clone()),
+            addr(),
+            headers.clone(),
+            Query(GetParams {
+                space: String::new(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body(response).await["message"],
+            "Missing required parameter: space"
+        );
+
         let query = || {
             Query(GetParams {
                 space: "at:space/did:example:alice/space.priiv.posts/followers".into(),
