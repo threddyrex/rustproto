@@ -58,6 +58,20 @@ pub(super) struct AccountAuth {
     pub(super) oauth_scope: Option<String>,
 }
 
+fn space_scope_diagnostics(scope: &str) -> String {
+    let mut grants = Vec::new();
+    let mut invalid = 0;
+    for token in scope.split_whitespace().filter(|token| {
+        *token == "space" || token.starts_with("space:") || token.starts_with("space?")
+    }) {
+        match SpacePermission::parse(token) {
+            Some(grant) => grants.push(grant),
+            None => invalid += 1,
+        }
+    }
+    format!("space_grants={grants:?} invalid_space_grants={invalid}")
+}
+
 pub(super) fn authenticate(
     state: &Arc<PdsState>,
     headers: &HeaderMap,
@@ -374,13 +388,21 @@ pub async fn get_current_space(
 ) -> Response {
     count_request(&state, &headers, addr, GET);
     if !is_spaces_enabled(&state) {
+        state.log.info("[SPACE] [GET] denied reason=spaces_disabled");
         return spaces_disabled_response();
     }
     let auth = match authenticate(&state, &headers, "GET", GET) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => {
+            state.log.info(&format!(
+                "[SPACE] [GET] denied reason=authentication_failed status={}",
+                response.status().as_u16()
+            ));
+            return response;
+        }
     };
     let Some(space) = SpaceUri::from_string(&params.space) else {
+        state.log.info("[SPACE] [GET] denied reason=invalid_space_uri");
         return xrpc_error(
             StatusCode::BAD_REQUEST,
             "InvalidRequest",
@@ -388,11 +410,29 @@ pub async fn get_current_space(
         );
     };
     if let Err(response) = authorize(&auth, &space, SpaceOperation::ReadSelf) {
+        let scope_diagnostics = auth
+            .oauth_scope
+            .as_deref()
+            .map(space_scope_diagnostics)
+            .unwrap_or_else(|| "auth=legacy".to_string());
+        state.log.info(&format!(
+            "[SPACE] [GET] denied reason={} status={} space={} authority_matches_caller={} {}",
+            if response.status() == StatusCode::FORBIDDEN {
+                "scope_missing"
+            } else {
+                "not_authority"
+            },
+            response.status().as_u16(),
+            space,
+            space.authority == auth.did,
+            scope_diagnostics
+        ));
         return response;
     }
     let stored = match state.db.get_space(&space.to_string()) {
         Ok(space) => space,
         Err(PdsDbError::SpaceNotFound(_)) => {
+            state.log.info(&format!("[SPACE] [GET] not_found space={space}"));
             return xrpc_error(StatusCode::BAD_REQUEST, "SpaceNotFound", "Space not found");
         }
         Err(error) => {
@@ -706,6 +746,18 @@ mod tests {
         assert!(authorize(&auth, &space, SpaceOperation::ReadSelf).is_err());
         auth.did = "did:example:bob".into();
         assert!(authorize(&auth, &space, SpaceOperation::ManageCreate).is_err());
+    }
+
+    #[test]
+    fn scope_diagnostics_only_include_valid_space_grants() {
+        let diagnostics = space_scope_diagnostics(
+            "atproto repo:* include:example.permissions space:space.priiv.posts?action=read_self space:private-secret?unknown=value",
+        );
+        assert!(diagnostics.contains("space.priiv.posts"));
+        assert!(diagnostics.contains("read_self"));
+        assert!(diagnostics.contains("invalid_space_grants=1"));
+        assert!(!diagnostics.contains("private-secret"));
+        assert!(!diagnostics.contains("example.permissions"));
     }
 
     #[tokio::test]
