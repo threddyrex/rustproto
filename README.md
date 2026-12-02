@@ -7,31 +7,6 @@ For info on how to implement a PDS from scratch, check out [Ten Steps to a PDS](
 
 *(Note: rustproto is an independent, community-driven project and is not affiliated with, sponsored by, or endorsed by Bluesky Social, PBC.)*
 
-## Spaces KEM key
-
-`InstallConfig` creates a separate P-256 KEM key for Spaces. For an existing
-installation, run `rustproto /command EnsureKemKey /dataDir <path>`; it prints
-the public `did:key` and never rotates an existing key. Do not rerun
-`InstallConfig` for this: it resets other settings and credentials. Back up `pds.db` securely:
-it contains the private key along with other secrets. `ListConfigProperties`
-also prints secrets and should be handled accordingly.
-
-From the repository, `bash/ensure_kem_key.sh [data-dir]` runs this command
-using `data/` by default.
-
-For a `did:web` hosted by this PDS, `/.well-known/did.json` publishes the
-public key as `#atproto_kem`. If your DID document is hosted elsewhere, add a
-`Multikey` verification method with that ID, your DID as `controller`, and the
-printed key without its `did:key:` prefix as `publicKeyMultibase`. For a
-`did:plc`, use your PLC rotation-key tooling to update the existing PLC
-operation's `verificationMethods` map with `"atproto_kem": "<printed did:key>"`,
-preserving all other entries. This server does not submit PLC updates.
-Verify the resolved DID document after publication.
-
-This key is one prerequisite for Spaces; the current Spaces implementation is
-not yet fully compatible with the current alpha protocol.
-
-
 
 &nbsp;
 
