@@ -208,6 +208,10 @@ impl Installer {
             "AtprotoProxyAllowedDids",
             "did:web:api.bsky.app,did:web:api.bsky.chat",
         )?;
+        db.set_config_property(
+            "AtprotoProxyAllowedEndpointPrefixes",
+            "/xrpc/app.bsky.,/xrpc/chat.bsky.",
+        )?;
 
         log.info("Configuration installation complete.");
         Ok(())
