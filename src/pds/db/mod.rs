@@ -12,6 +12,7 @@ mod sqlite_db;
 
 pub use entities::*;
 pub use space_entities::*;
+pub(crate) use space_sync_db::create_sync_tables;
 pub use space_sync_db::{SpaceWriter, SyncDelivery};
 
 pub use pds_db::{PdsDb, PdsDbError};
