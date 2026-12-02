@@ -26,6 +26,11 @@ fn install_and_backfill_preserve_usable_key() {
     let (_dir, lfs, db) = setup();
     assert!(get_kem_key(&db).unwrap().is_none());
     Installer::install_config(&lfs, logger(), "https", "localhost", 443).unwrap();
+    assert_eq!(
+        db.get_config_property("AtprotoProxyAllowedEndpointPrefixes")
+            .unwrap(),
+        "/xrpc/app.bsky.,/xrpc/chat.bsky."
+    );
     let public = ensure_kem_key(&db).unwrap();
     assert_eq!(ensure_kem_key(&db).unwrap(), public);
     parse_kem_did_key(&public).unwrap();

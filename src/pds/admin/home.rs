@@ -175,6 +175,7 @@ fn build_config_table(db: &PdsDb) -> String {
     // Security section
     rows.push(section("Security"));
     rows.push(row("AtprotoProxyAllowedDids", get_value("AtprotoProxyAllowedDids"), "Comma-separated list of DIDs allowed for Atproto-Proxy header."));
+    rows.push(row("AtprotoProxyAllowedEndpointPrefixes", get_value("AtprotoProxyAllowedEndpointPrefixes"), "Comma-separated list of endpoint prefixes allowed to be proxied to the App View."));
     rows.push(row("OauthAllowedRedirectUris", get_value("OauthAllowedRedirectUris"), "Comma-separated list of allowed OAuth redirect URIs."));
 
     // App View section
@@ -244,6 +245,21 @@ mod tests {
     use crate::fs::LocalFileSystem;
     use crate::log::Logger;
     use crate::pds::installer::Installer;
+
+    #[test]
+    fn atproto_proxy_endpoint_prefixes_are_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        let prefixes = "app.bsky.feed.*,app.bsky.actor.getProfile";
+        db.set_config_property("AtprotoProxyAllowedEndpointPrefixes", prefixes)
+            .unwrap();
+
+        let table = build_config_table(&db);
+        assert!(table.contains("AtprotoProxyAllowedEndpointPrefixes"));
+        assert!(table.contains(prefixes));
+    }
 
     #[test]
     fn backup_sas_urls_are_read_only_and_masked() {

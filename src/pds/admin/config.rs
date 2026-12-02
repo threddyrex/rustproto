@@ -43,6 +43,7 @@ const ALLOWED_CONFIG_KEYS: &[&str] = &[
     "CaddyAccessLogFilePath",
     "FeatureEnabled_RequestCrawl",
     "AtprotoProxyAllowedDids",
+    "AtprotoProxyAllowedEndpointPrefixes",
     "OauthAllowedRedirectUris",
     "AppViewHostName",
     "LogXrpcEndpoints",
@@ -319,6 +320,12 @@ fn render_config_page(db: &PdsDb) -> Html<String> {
         <td>Comma-separated list of DIDs allowed for Atproto-Proxy header (SSRF protection).</td>
     </tr>
     <tr>
+        <td class="key-name">AtprotoProxyAllowedEndpointPrefixes</td>
+        <td>{atproto_proxy_allowed_endpoint_prefixes}</td>
+        <td><button class="set-btn" onclick="setConfig('AtprotoProxyAllowedEndpointPrefixes', '{atproto_proxy_allowed_endpoint_prefixes_js}')">Set</button></td>
+        <td>Comma-separated list of endpoint prefixes allowed to be proxied to the App View.</td>
+    </tr>
+    <tr>
         <td class="key-name">OauthAllowedRedirectUris</td>
         <td>{oauth_allowed_redirect_uris}</td>
         <td><button class="set-btn" onclick="setConfig('OauthAllowedRedirectUris', '{oauth_allowed_redirect_uris_js}')">Set</button></td>
@@ -447,6 +454,8 @@ function setBoolConfig(key, value) {{
         // Security section
         atproto_proxy_allowed_dids = get_config_value(db, "AtprotoProxyAllowedDids"),
         atproto_proxy_allowed_dids_js = get_config_value_for_js(db, "AtprotoProxyAllowedDids"),
+        atproto_proxy_allowed_endpoint_prefixes = get_config_value(db, "AtprotoProxyAllowedEndpointPrefixes"),
+        atproto_proxy_allowed_endpoint_prefixes_js = get_config_value_for_js(db, "AtprotoProxyAllowedEndpointPrefixes"),
         oauth_allowed_redirect_uris = get_config_value(db, "OauthAllowedRedirectUris"),
         oauth_allowed_redirect_uris_js = get_config_value_for_js(db, "OauthAllowedRedirectUris"),
         // App View section
@@ -538,6 +547,25 @@ mod tests {
     use crate::fs::LocalFileSystem;
     use crate::log::Logger;
     use crate::pds::installer::Installer;
+
+    #[test]
+    fn atproto_proxy_endpoint_prefixes_are_editable() {
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        let key = "AtprotoProxyAllowedEndpointPrefixes";
+
+        assert!(ALLOWED_CONFIG_KEYS.contains(&key));
+        let empty = render_config_page(&db).0;
+        assert!(empty.contains(&format!("setConfig('{key}', '')")));
+
+        let prefixes = "app.bsky.feed.*,app.bsky.actor.getProfile";
+        db.set_config_property(key, prefixes).unwrap();
+        let configured = render_config_page(&db).0;
+        assert!(configured.contains(prefixes));
+        assert!(configured.contains(&format!("setConfig('{key}', '{prefixes}')")));
+    }
 
     #[test]
     fn backup_sas_urls_are_editable_and_masked() {
