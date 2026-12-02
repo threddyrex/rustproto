@@ -136,6 +136,10 @@ impl Installer {
         create_sync_tables(&conn)?;
         PdsDb::create_table_config_property(&conn, log)?;
 
+        drop(conn);
+        let db = PdsDb::connect(lfs)?;
+        super::kem_key::ensure_kem_key(&db)?;
+
         log.info("Database installation complete.");
         Ok(())
     }

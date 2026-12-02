@@ -32,13 +32,12 @@ delivery.
   passwords, so the explicit app-password rejection requirement cannot be
   exercised without adding that authentication model. Priiv interoperability
   also remains unverified.
-- **Steps 8–9 — finish the protocol cutover.** Retire the legacy
-  `getSpaceCredential` DPoP flow and the old `simplespace`, `registerNotify`,
-  and `unregisterNotify` routes; use the current authorization and notification
-  flows consistently. Build the planned minimal syncer harness for writer
-  discovery, checkpointing, oplog application, and recovery. Decide whether
-  repo notices should be discarded after the current 24-hour retry window or
-  retained to meet the plan's durable-notice requirement.
+- **Steps 8–9 — finish the protocol cutover.** Retire the old `simplespace`,
+  `registerNotify`, and `unregisterNotify` routes; use the current authorization
+  and notification flows consistently. Build the planned minimal syncer
+  harness for writer discovery, checkpointing, oplog application, and recovery.
+  Decide whether repo notices should be discarded after the current 24-hour
+  retry window or retained to meet the plan's durable-notice requirement.
 - **Step 10 — finish discovery and operations.** Implement paginated
   `listSpaces`, complete `atproto_kem` recommended-credential/PLC integration,
   and expose the planned operational status for revocations and KEM

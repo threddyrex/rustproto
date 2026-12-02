@@ -7,9 +7,9 @@
 //! - Legacy: Original AT Protocol auth using handle/password with Bearer tokens
 //! - OAuth: DPoP-bound OAuth 2.0 tokens with at+jwt type
 //! - Service: Service auth tokens (JWT signed by remote service's signing key)
-//! - SpaceCredential: DPoP-bound space-credential JWTs (atproto-space-credential+jwt)
-//!   issued by this host for permissioned spaces. Never allowed by default; an
-//!   endpoint must explicitly opt in.
+//! - SpaceCredential: RFC 9421-bound space-credential JWTs
+//!   (atproto-space-credential+jwt). Never allowed by default; an endpoint must
+//!   explicitly opt in.
 
 use std::sync::Arc;
 
@@ -25,6 +25,8 @@ use crate::log::logger;
 use crate::pds::auth::{validate_access_jwt, verify_service_auth_token, SPACE_CREDENTIAL_TYP};
 use crate::pds::oauth::{is_oauth_enabled, validate_dpop, get_hostname, token_fp};
 use crate::pds::server::PdsState;
+use crate::space::{space_credential_from_authorization, verify_credential_sig_for_audience};
+use crate::uri::SpaceUri;
 
 /// Types of authentication supported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub enum AuthType {
     Oauth,
     /// Service authentication using JWTs signed by remote services.
     Service,
-    /// Space credential authentication using DPoP-bound space-credential JWTs.
+    /// Space credential authentication using signed space-credential JWTs.
     ///
     /// Distinguished from all other types by the JWT `typ` header
     /// `atproto-space-credential+jwt`. Never included in the defaults: an
@@ -177,7 +179,7 @@ pub fn check_user_auth_with_lxm(
             };
         }
 
-        return check_space_credential(state, headers, http_method, request_path);
+        return check_space_credential(state, headers);
     }
 
     // Check if this looks like a Service Auth request (ES256 JWT with lxm claim)
@@ -280,7 +282,7 @@ pub async fn check_user_auth_with_lxm_async(
         }
 
         // Space credential verification is fully local (no remote DID resolution).
-        return check_space_credential(state, headers, http_method, request_path);
+        return check_space_credential(state, headers);
     }
 
     // Check if this looks like a Service Auth request (ES256 JWT with lxm claim)
@@ -725,21 +727,46 @@ fn is_space_credential_token(token: &str) -> bool {
     header.get("typ").and_then(|v| v.as_str()) == Some(SPACE_CREDENTIAL_TYP)
 }
 
-/// Check if the request presents a space credential.
-///
-/// Space credentials are DPoP-bound JWTs distinguished from every other auth
-/// type by their JWT `typ` header of `atproto-space-credential+jwt`. They may be
-/// presented with either the `DPoP` or the `Bearer` authorization scheme.
+/// Check if the request presents a current-form space credential.
 ///
 /// This does NOT validate the credential, only checks whether the presented
-/// token has the shape of a space credential.
+/// token has the current authorization scheme and credential type.
 pub fn is_space_credential_request(headers: &HeaderMap) -> bool {
-    let token = match extract_dpop_token(headers).or_else(|| extract_bearer_token(headers)) {
+    let token = match headers
+        .get("Authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(space_credential_from_authorization)
+    {
         Some(t) => t,
         None => return false,
     };
 
     is_space_credential_token(&token)
+}
+
+#[cfg(test)]
+mod space_credential_request_tests {
+    use super::*;
+
+    #[test]
+    fn only_current_authorization_scheme_is_a_space_credential() {
+        let token = format!(
+            "{}.e30.sig",
+            URL_SAFE_NO_PAD.encode(br#"{"typ":"atproto-space-credential+jwt"}"#)
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "Authorization",
+            format!("Atproto-Space-Credential {token}").parse().unwrap(),
+        );
+        assert!(is_space_credential_request(&headers));
+
+        headers.insert("Authorization", format!("Bearer {token}").parse().unwrap());
+        assert!(!is_space_credential_request(&headers));
+
+        headers.insert("Authorization", format!("DPoP {token}").parse().unwrap());
+        assert!(!is_space_credential_request(&headers));
+    }
 }
 
 /// Result of service auth token validation.
@@ -1246,12 +1273,8 @@ pub async fn check_service_auth_async(
 
 /// Check if the request is authenticated with a valid space credential.
 ///
-/// Space credentials are DPoP-bound JWTs (`atproto-space-credential+jwt`) minted
-/// by this host (the space authority) via `com.atproto.space.getSpaceCredential`.
-/// Verification is entirely local: it checks the credential's `typ`, issuer
-/// (must be this account), expiry, ES256 signature (against this account's
-/// signing key) and DPoP binding (the caller must prove possession of the key
-/// named in `cnf.jkt` via a DPoP proof over this request).
+/// Space credentials are signed by the local authority and prove possession of
+/// their P-256 `cnf.kid` key with an RFC 9421 request signature.
 ///
 /// This does NOT check which space the credential grants access to. The calling
 /// endpoint must additionally confirm the credential's `sub` claim matches the
@@ -1261,17 +1284,12 @@ pub async fn check_service_auth_async(
 ///
 /// * `state` - The PDS state containing database/config access
 /// * `headers` - The HTTP headers from the request
-/// * `http_method` - The HTTP method of the request (needed for DPoP validation)
-/// * `request_path` - The path of the request (needed for DPoP validation)
-///
 /// # Returns
 ///
 /// An AuthResult indicating whether the caller holds a valid space credential.
 pub fn check_space_credential(
     state: &Arc<PdsState>,
     headers: &HeaderMap,
-    http_method: &str,
-    request_path: &str,
 ) -> AuthResult {
     let ip = headers
         .get("X-Forwarded-For")
@@ -1288,8 +1306,11 @@ pub fn check_space_credential(
         auth_type: Some(AuthType::SpaceCredential),
     };
 
-    // Extract the credential (presented via DPoP or Bearer scheme).
-    let token = match extract_dpop_token(headers).or_else(|| extract_bearer_token(headers)) {
+    let token = match headers
+        .get("Authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(space_credential_from_authorization)
+    {
         Some(t) => t,
         None => {
             logger().info(&format!(
@@ -1314,7 +1335,10 @@ pub fn check_space_credential(
         Some(h) => h,
         None => return fail("Invalid space credential header"),
     };
-    if header.get("typ").and_then(|v| v.as_str()) != Some(SPACE_CREDENTIAL_TYP) {
+    if header.get("typ").and_then(|v| v.as_str()) != Some(SPACE_CREDENTIAL_TYP)
+        || header.get("kid").and_then(|v| v.as_str()) != Some("#atproto")
+        || header.get("crit").is_some()
+    {
         return fail("Unexpected space credential typ");
     }
 
@@ -1342,76 +1366,105 @@ pub fn check_space_credential(
         return fail("Space credential was not issued by this authority");
     }
 
-    // Expiry.
-    let now = chrono::Utc::now().timestamp();
-    match payload.get("exp").and_then(|v| v.as_i64()) {
-        Some(exp) if exp > now => {}
-        Some(_) => {
-            logger().info(&format!(
-                "[AUTH] [SPACECRED] ip={} authenticated=false expired=true",
-                ip
-            ));
-            return AuthResult {
-                is_authenticated: false,
-                user_did: None,
-                error: Some("Space credential has expired".to_string()),
-                is_expired: true,
-                space_uri: None,
-                auth_type: Some(AuthType::SpaceCredential),
-            };
-        }
-        None => return fail("Space credential missing exp claim"),
+    let sub = payload.get("sub").and_then(|v| v.as_str()).unwrap_or_default();
+    let Some(space) = SpaceUri::from_string(sub).filter(|space| {
+        space.authority == iss && space.to_string() == sub
+    }) else {
+        return fail("Invalid or legacy space subject");
+    };
+    if payload.get("aud").is_some() {
+        return fail("Space credential must not have an audience");
     }
 
-    // Signature: verify against the authority's (this account's) signing key.
+    let now = chrono::Utc::now().timestamp();
+    let iat = match payload.get("iat").and_then(|v| v.as_i64()) {
+        Some(iat) if iat <= now + 5 => iat,
+        _ => return fail("Invalid space credential issued time"),
+    };
+    let exp = match payload.get("exp").and_then(|v| v.as_i64()) {
+        Some(exp) => exp,
+        None => return fail("Space credential missing expiry"),
+    };
+    if exp <= now - 5 {
+        logger().info(&format!(
+            "[AUTH] [SPACECRED] ip={} authenticated=false expired=true",
+            ip
+        ));
+        return AuthResult {
+            is_authenticated: false,
+            user_did: None,
+            error: Some("Space credential has expired".to_string()),
+            is_expired: true,
+            space_uri: None,
+            auth_type: Some(AuthType::SpaceCredential),
+        };
+    }
+    if exp <= iat || exp.saturating_sub(iat) > 3600 {
+        return fail("Invalid space credential lifetime");
+    }
+    let jti = match payload.get("jti").and_then(|v| v.as_str()) {
+        Some(jti) if !jti.is_empty() && jti.len() <= 512 => jti,
+        _ => return fail("Space credential missing identifier"),
+    };
+
+    if payload["cnf"].get("jkt").is_some() {
+        return fail("Space credential must use cnf.kid");
+    }
+    let key_id = match payload
+        .get("cnf")
+        .and_then(|cnf| cnf.get("kid"))
+        .and_then(|v| v.as_str())
+    {
+        Some(key_id) if crate::space::is_p256_did_key(key_id) => key_id,
+        _ => return fail("Space credential missing a P-256 confirmation key"),
+    };
+
     let public_key = match state.db.get_config_property("UserPublicKeyMultibase") {
         Ok(key) => key,
         Err(_) => return fail("Signing key not configured"),
     };
+    let key_bytes = match public_key
+        .strip_prefix('z')
+        .and_then(|key| bs58::decode(key).into_vec().ok())
+    {
+        Some(bytes) => bytes,
+        None => return fail("Invalid authority signing key"),
+    };
+    let expected_alg = if key_bytes.starts_with(&[0x80, 0x24]) {
+        "ES256"
+    } else if key_bytes.starts_with(&[0xe7, 0x01]) {
+        "ES256K"
+    } else {
+        return fail("Unsupported authority signing key");
+    };
+    if header.get("alg").and_then(|v| v.as_str()) != Some(expected_alg) {
+        return fail("Space credential algorithm does not match authority key");
+    }
     match verify_service_auth_token(&token, &public_key) {
         Ok(true) => {}
         Ok(false) => return fail("Space credential signature is invalid"),
         Err(e) => return fail(&format!("Failed to verify space credential: {}", e)),
     }
 
-    // DPoP binding: the credential is bound to a key via cnf.jkt; the caller must
-    // prove possession of that key with a DPoP proof over this request.
-    let cnf_jkt = match payload
-        .get("cnf")
-        .and_then(|c| c.get("jkt"))
-        .and_then(|v| v.as_str())
-    {
-        Some(j) => j,
-        None => return fail("Space credential missing cnf.jkt"),
-    };
-
-    let dpop_header = match headers
-        .get("DPoP")
-        .and_then(|v| v.to_str().ok())
-        .filter(|h| !h.is_empty())
-    {
-        Some(h) => h,
-        None => return fail("Missing DPoP proof"),
-    };
-
-    let request_uri = format!("https://{}{}", get_hostname(state), request_path);
-    let dpop_result = validate_dpop(Some(dpop_header), http_method, &request_uri, 300);
-    let dpop_valid = dpop_result.is_valid;
-    let dpop_jkt = dpop_result.jwk_thumbprint.clone();
-    let dpop_err = dpop_result.error.clone();
-    match (dpop_valid, dpop_jkt.as_deref()) {
-        (true, Some(jkt)) if jkt == cnf_jkt => {}
-        (true, Some(_)) => {
-            return fail("DPoP proof key does not match the credential binding");
-        }
-        _ => {
-            return fail(
-                &dpop_err.unwrap_or_else(|| "DPoP proof validation failed".to_string()),
-            );
+    if verify_credential_sig_for_audience(headers, key_id, &authority_did).is_err() {
+        return fail("Invalid space credential request signature");
+    }
+    match crate::pds::space::is_space_credential_revoked(
+        &state.db,
+        &space.to_string(),
+        jti,
+    ) {
+        Ok(false) => {}
+        Ok(true) => return fail("Space credential has been revoked"),
+        Err(error) => {
+            logger().error(&format!(
+                "[AUTH] [SPACECRED] Failed to check revocation: {}",
+                error
+            ));
+            return fail("Failed to check space credential revocation");
         }
     }
 
-    let sub = payload.get("sub").and_then(|v| v.as_str()).unwrap_or_default();
     logger().info(&format!(
         "[AUTH] [SPACECRED] ip={} authenticated=true sub={} iss={}",
         ip, sub, iss

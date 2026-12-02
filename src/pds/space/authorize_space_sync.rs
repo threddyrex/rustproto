@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    get_space_credential::resolve_issuer_public_key,
+    issuer_key::resolve_issuer_public_key,
     is_spaces_enabled,
     repo_common::{count_request, xrpc_error},
     spaces_disabled_response,
@@ -602,11 +602,34 @@ mod tests {
         },
         space::p256_did_key,
     };
-    use p256::ecdsa::SigningKey;
+    use p256::ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey};
+    use sha2::{Digest, Sha256};
 
     static LOG: std::sync::LazyLock<Logger> = std::sync::LazyLock::new(Logger::default_logger);
     const DID: &str = "did:example:alice";
     const SPACE: &str = "at:space/did:example:alice/space.priiv.posts/followers";
+
+    fn with_audience(token: &str, private_key: &str, audience: &str) -> String {
+        let parts: Vec<_> = token.split('.').collect();
+        let mut claims: Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD.decode(parts[1]).unwrap(),
+        )
+        .unwrap();
+        claims["aud"] = json!(audience);
+        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+        let signing_input = format!("{}.{}", parts[0], payload);
+        let digest = Sha256::digest(signing_input.as_bytes());
+        let private_bytes = bs58::decode(private_key.strip_prefix('z').unwrap())
+            .into_vec()
+            .unwrap();
+        let signing_key = SigningKey::from_slice(&private_bytes[2..]).unwrap();
+        let signature: Signature = signing_key.sign_prehash(&digest).unwrap();
+        format!(
+            "{}.{}",
+            signing_input,
+            URL_SAFE_NO_PAD.encode(signature.to_bytes())
+        )
+    }
 
     fn setup(policy: Value) -> (tempfile::TempDir, Arc<PdsState>, String, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -724,8 +747,12 @@ mod tests {
             request(&state, &key, Some(expired), None, None).await.1["error"],
             "InvalidDelegationToken"
         );
-        let wrong_audience =
-            sign_delegation_token(&private, DID, SPACE, "did:example:other", 60).unwrap();
+        let valid_audience = sign_delegation_token(&private, DID, SPACE, DID, 60).unwrap();
+        let wrong_audience = with_audience(
+            &valid_audience,
+            &private,
+            "did:example:other#atproto_pds",
+        );
         assert_eq!(
             request(&state, &key, Some(wrong_audience), None, None)
                 .await
