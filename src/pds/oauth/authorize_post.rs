@@ -21,7 +21,7 @@ use crate::pds::server::PdsState;
 use crate::ws::BlueskyClient;
 use crate::ws::DEFAULT_APP_VIEW_HOST_NAME;
 
-use super::authorize_get::generate_auth_form;
+use super::authorize_get::{generate_auth_form, resolve_space_type_titles};
 use super::helpers::{
     get_allowed_redirect_uris, get_caller_info, get_form_value, get_hostname, is_oauth_enabled, is_passkeys_enabled,
 };
@@ -139,11 +139,14 @@ pub async fn oauth_authorize_post(
         let scope = get_form_value(&oauth_request.body, "scope").unwrap_or_default();
         let resolved_scope =
             resolve_scopes(&scope, &state.lfs, &app_view_host_name, state.log).await;
+        let space_titles =
+            resolve_space_type_titles(&resolved_scope, &state, &app_view_host_name).await;
         let html = generate_auth_form(
             &request_uri,
             &client_id,
             &scope,
             &resolved_scope,
+            &space_titles,
             true,
             is_passkeys_enabled(&state.db),
         );

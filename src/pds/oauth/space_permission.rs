@@ -9,6 +9,7 @@ use crate::uri::{SpaceUri, is_valid_did};
 pub enum SpaceOperation<'a> {
     Read,
     ReadSelf,
+    ReadSelfCollection(&'a str),
     Create(&'a str),
     Update(&'a str),
     Delete(&'a str),
@@ -28,6 +29,14 @@ pub struct SpacePermission {
 }
 
 impl SpacePermission {
+    pub fn space_type(&self) -> &str {
+        &self.space_type
+    }
+
+    pub fn uses_default_collections(&self) -> bool {
+        self.collections.is_none()
+    }
+
     /// Parse one scope token. Invalid and unknown parameters reject the grant.
     pub fn parse(token: &str) -> Option<Self> {
         let (head, query) = token.split_once('?').unwrap_or((token, ""));
@@ -128,6 +137,10 @@ impl SpacePermission {
         match operation {
             SpaceOperation::Read => has_action("read"),
             SpaceOperation::ReadSelf => has_action("read") || has_action("read_self"),
+            SpaceOperation::ReadSelfCollection(collection) => {
+                (has_action("read") || has_action("read_self"))
+                    && allows_collection(collection)
+            }
             SpaceOperation::Create(collection) => {
                 has_action("create") && allows_collection(collection)
             }

@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 use super::repo_common::*;
 use crate::pds::db::SpaceWrite;
+use crate::pds::oauth::space_permission::SpaceOperation;
 use crate::pds::server::PdsState;
 
 const ENDPOINT: &str = "com.atproto.space.deleteRecord";
@@ -38,11 +39,6 @@ pub async fn delete_space_record(
     Json(body): Json<DeleteSpaceRecordRequest>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) = match authorize_writer(&state, &headers, ENDPOINT, &body.space, &body.repo)
-    {
-        Ok(v) => v,
-        Err(response) => return response,
-    };
     let (collection, rkey) = match (
         required(&body.collection, "collection"),
         required(&body.rkey, "rkey"),
@@ -53,6 +49,19 @@ pub async fn delete_space_record(
     if let Err(response) = reject_published_collection(&collection) {
         return response;
     }
+    let (space, repo) = match authorize_writer(
+        &state,
+        &headers,
+        ENDPOINT,
+        &body.space,
+        &body.repo,
+        &[SpaceOperation::Delete(&collection)],
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(response) => return response,
+    };
 
     match state.db.apply_space_writes(
         &space,

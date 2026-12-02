@@ -27,14 +27,11 @@ delivery.
 
 **Remaining implementation work:**
 
-- **Step 7 — complete current policies and permissions.** Add `updateSpace`
-  and `listMembers`; finish lifecycle and published-configuration record
-  behavior. Apply the `space:` scope matcher to every repo read/write path,
-  including action and collection checks, and resolve omitted collections from
-  the live space-type declaration. Make member and managed-policy decisions
-  consistent across repo writes, reads, credential issuance, and writer
-  updates. Managed-policy repo authorization is still explicitly unimplemented
-  in the shared repo authorization helper.
+- **Step 7 — authentication boundary and interoperability.** The current
+  account-password session implementation does not support or distinguish app
+  passwords, so the explicit app-password rejection requirement cannot be
+  exercised without adding that authentication model. Priiv interoperability
+  also remains unverified.
 - **Steps 8–9 — finish the protocol cutover.** Retire the legacy
   `getSpaceCredential` DPoP flow and the old `simplespace`, `registerNotify`,
   and `unregisterNotify` routes; use the current authorization and notification
@@ -424,13 +421,18 @@ system-published configuration records, and does not delete the space.
 
 **T-shirt size:** Large
 
-**Progress:** Current-alpha `createSpace` and `getSpace` persist and retrieve
-baseline policies and enforce their management/read-self OAuth grants.
-Creation publishes requested policy records atomically. The scope matcher is
-not yet wired into the repo handlers, and current-policy spaces are rejected
-by the legacy OAuth repo and credential handlers until those handlers enforce
-the new permissions. Other Step 7 lifecycle and policy operations remain
-incomplete; this does not establish Priiv interoperability.
+**Progress:** Current-alpha `createSpace`, `getSpace`, `deleteSpace`, and
+`updateSpace` persist and retrieve spaces; policy replacement and published
+configuration changes are atomic. `listMembers` complements the atomic member
+mutations. Personal/member/managed policies have independent read/write
+decisions in repo authorization, including member overrides and managed-app
+checks. OAuth `space:` scopes cover repo reads and writes with action and
+collection checks; omitted collection lists use live space-type declarations,
+and declared collections are accepted only when they resolve to record
+Lexicons. Consent screens display optional space-type titles. The remaining
+authentication requirement is app-password rejection: this codebase currently
+does not implement or distinguish app-password sessions. Priiv interoperability
+is not established.
 
 **Reading:** October 29 and November 12 policy changes; proposal sections on
 baseline policies, published records, and OAuth scopes.

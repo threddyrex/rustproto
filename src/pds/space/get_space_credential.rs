@@ -475,7 +475,32 @@ async fn authorize_user_for_space(
         )
     })?;
 
-    match evaluate_user_policy(&policy, delegating_did) {
+    let decision = if policy["$type"].as_str() == Some(POLICY_CURRENT_MEMBER) {
+        match state
+            .db
+            .space_member_access(&space_uri.to_string(), delegating_did)
+        {
+            Ok(Some((can_read, _))) if can_read => PolicyDecision::Allow,
+            Ok(Some(_)) => PolicyDecision::Deny(
+                "The member space policy does not allow this member to read".to_string(),
+            ),
+            Ok(None) => evaluate_user_policy(&policy, delegating_did),
+            Err(error) => {
+                state.log.error(&format!(
+                    "[SPACE] [CREDENTIAL] Failed to read member access: {error}"
+                ));
+                return Err(error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "ServerError",
+                    "Failed to check membership",
+                ));
+            }
+        }
+    } else {
+        evaluate_user_policy(&policy, delegating_did)
+    };
+
+    match decision {
         PolicyDecision::Allow => Ok(()),
         PolicyDecision::Deny(message) => Err(error_response(
             StatusCode::FORBIDDEN,

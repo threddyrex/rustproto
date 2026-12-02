@@ -41,7 +41,7 @@ pub async fn get_space_repo_record(
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
     let read =
-        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, MacProfile::Record).await {
+        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, query.collection.as_deref(), MacProfile::Record).await {
             Ok(v) => v,
             Err(response) => return response,
         };

@@ -4,7 +4,7 @@
 //!
 //! Displays the authorization form for the user to approve or deny access.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     extract::{Query, State},
@@ -20,6 +20,7 @@ use crate::ws::DEFAULT_APP_VIEW_HOST_NAME;
 
 use super::helpers::{get_caller_info, get_form_value, html_encode, is_oauth_enabled, is_passkeys_enabled};
 use super::scope_resolution::resolve_scopes;
+use super::space_permission::SpacePermission;
 
 /// Query parameters for authorization request.
 #[derive(Deserialize)]
@@ -93,6 +94,8 @@ pub async fn oauth_authorize_get(
         .get_config_property("AppViewHostName")
         .unwrap_or_else(|_| DEFAULT_APP_VIEW_HOST_NAME.to_string());
     let resolved_scope = resolve_scopes(&scope, &state.lfs, &app_view_host_name, state.log).await;
+    let space_titles =
+        resolve_space_type_titles(&resolved_scope, &state, &app_view_host_name).await;
 
     // Generate HTML form
     let html = generate_auth_form(
@@ -100,10 +103,64 @@ pub async fn oauth_authorize_get(
         &client_id,
         &scope,
         &resolved_scope,
+        &space_titles,
         false,
         is_passkeys_enabled(&state.db),
     );
     Html(html).into_response()
+}
+
+pub(super) async fn resolve_space_type_titles(
+    scope: &str,
+    state: &PdsState,
+    app_view_host_name: &str,
+) -> HashMap<String, String> {
+    let space_types: std::collections::BTreeSet<_> = scope
+        .split_whitespace()
+        .filter_map(SpacePermission::parse)
+        .map(|permission| permission.space_type().to_string())
+        .filter(|space_type| space_type != "*")
+        .collect();
+    let mut titles = HashMap::new();
+    for space_type in space_types {
+        match state
+            .lfs
+            .resolve_lexicon_schema(&space_type, None, app_view_host_name)
+            .await
+        {
+            Ok(schema) => {
+                let title = schema
+                    .get("value")
+                    .and_then(|value| value.get("defs"))
+                    .or_else(|| schema.get("defs"))
+                    .and_then(|defs| defs.get("main"))
+                    .and_then(|main| main.get("title"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|title| !title.trim().is_empty());
+                if let Some(title) = title {
+                    titles.insert(space_type, title.to_string());
+                }
+            }
+            Err(error) => state.log.warning(&format!(
+                "[OAUTH] Failed to resolve space type title for {}: {error}",
+                space_type
+            )),
+        }
+    }
+    titles
+}
+
+fn format_scope_item(scope: &str, space_titles: &HashMap<String, String>) -> String {
+    let title = SpacePermission::parse(scope)
+        .and_then(|permission| space_titles.get(permission.space_type()).map(String::as_str));
+    match title {
+        Some(title) => format!(
+            "<li><code>{}</code><span class=\"space-title\">{}</span></li>",
+            html_encode(scope),
+            html_encode(title)
+        ),
+        None => format!("<li><code>{}</code></li>", html_encode(scope)),
+    }
 }
 
 /// Generate the HTML authorization form.
@@ -112,6 +169,7 @@ pub fn generate_auth_form(
     client_id: &str,
     scope: &str,
     resolved_scope: &str,
+    space_titles: &HashMap<String, String>,
     failed: bool,
     passkeys_enabled: bool,
 ) -> String {
@@ -123,7 +181,7 @@ pub fn generate_auth_form(
     // breakdown below.
     let requested_items: String = scope
         .split_whitespace()
-        .map(|s| format!("<li><code>{}</code></li>", html_encode(s)))
+        .map(|s| format_scope_item(s, space_titles))
         .collect();
     let requested_section = format!(
         r#"<h2 class="perm-heading">Requested permissions</h2>
@@ -138,7 +196,7 @@ pub fn generate_auth_form(
     let resolved_section = if !resolved_scope.is_empty() && resolved_scope != scope {
         let items: String = resolved_scope
             .split_whitespace()
-            .map(|s| format!("<li><code>{}</code></li>", html_encode(s)))
+            .map(|s| format_scope_item(s, space_titles))
             .collect();
         format!(
             r#"<h2 class="perm-heading">Granted permissions</h2>
@@ -300,6 +358,7 @@ pub fn generate_auth_form(
     ul.scope-list {{ list-style: none; padding: 0; margin: 0 0 16px 0; }}
     ul.scope-list li {{ margin-bottom: 8px; }}
     ul.scope-list code {{ display: inline-block; word-break: break-all; }}
+    .space-title {{ margin-left: 8px; color: #8899a6; }}
     ul.scope-indent {{ margin-left: 24px; }}
     h2.perm-heading {{ color: #e7e9ea; font-size: 18px; font-weight: 700; margin: 24px 0 8px 0; }}
     p.perm-subtitle {{ color: #8899a6; margin: 0 0 8px 0; }}
@@ -351,4 +410,28 @@ pub fn generate_auth_form(
 </body>
 </html>"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_form_shows_space_type_titles_as_escaped_text() {
+        let titles = HashMap::from([(
+            "com.example.forum".to_string(),
+            "<Forum & Friends>".to_string(),
+        )]);
+        let html = generate_auth_form(
+            "request",
+            "client",
+            "space:com.example.forum?action=read",
+            "space:com.example.forum?action=read",
+            &titles,
+            false,
+            false,
+        );
+        assert!(html.contains("&lt;Forum &amp; Friends&gt;"));
+        assert!(!html.contains("<Forum & Friends>"));
+    }
 }

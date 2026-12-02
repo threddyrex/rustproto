@@ -53,7 +53,7 @@ pub async fn list_repo_ops(
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
     let read =
-        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, MacProfile::Commit).await {
+        match authorize_sync_read(&state, &headers, ENDPOINT, &query.space, &query.repo, None, MacProfile::Commit).await {
             Ok(v) => v,
             Err(response) => return response,
         };

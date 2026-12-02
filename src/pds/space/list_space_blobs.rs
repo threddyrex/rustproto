@@ -38,7 +38,7 @@ pub async fn list_space_blobs(
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
     let (space, repo) =
-        match authorize_repo_read(&state, &headers, ENDPOINT, &query.space, &query.repo).await {
+        match authorize_repo_read(&state, &headers, ENDPOINT, &query.space, &query.repo, None).await {
             Ok(v) => v,
             Err(response) => return response,
         };

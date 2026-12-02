@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::{
     get_space_credential::resolve_issuer_public_key,
     repo_common::{
-        authorize_current_space_action, authorize_reader, bad_request, parse_space, repo_not_found,
-        required, xrpc_error,
+        authorize_current_space_action, authorize_oauth_scope, authorize_reader, bad_request,
+        parse_space, repo_not_found, required, xrpc_error,
     },
     space_lifecycle::authenticate,
 };
@@ -22,7 +22,7 @@ use crate::{
         auth::{SPACE_CREDENTIAL_TYP, is_oauth_token_request, verify_service_auth_token},
         db::PdsDbError,
         kem_key::get_kem_key,
-        oauth::space_permission::{SpaceOperation, SpacePermission},
+        oauth::space_permission::SpaceOperation,
         server::PdsState,
     },
     space::{
@@ -49,10 +49,11 @@ pub async fn authorize_sync_read(
     endpoint: &str,
     space: &Option<String>,
     repo: &Option<String>,
+    collection: Option<&str>,
     profile: MacProfile,
 ) -> Result<SyncRead, Response> {
     let (space, repo, credential) =
-        authorize_sync_access(state, headers, endpoint, space, repo).await?;
+        authorize_sync_access(state, headers, endpoint, space, repo, collection).await?;
     let request = mac_request_from_headers(headers, profile)
         .map_err(|e| xrpc_error(StatusCode::BAD_REQUEST, "InvalidSpaceMac", &e.to_string()))?;
     let mac = match request {
@@ -98,8 +99,10 @@ pub async fn authorize_repo_read(
     endpoint: &str,
     space: &Option<String>,
     repo: &Option<String>,
+    collection: Option<&str>,
 ) -> Result<(SpaceUri, String), Response> {
-    let (space, repo, _) = authorize_sync_access(state, headers, endpoint, space, repo).await?;
+    let (space, repo, _) =
+        authorize_sync_access(state, headers, endpoint, space, repo, collection).await?;
     Ok((space, repo))
 }
 
@@ -109,7 +112,11 @@ async fn authorize_sync_access(
     endpoint: &str,
     space: &Option<String>,
     repo: &Option<String>,
+    collection: Option<&str>,
 ) -> Result<(SpaceUri, String, bool), Response> {
+    let operation = collection
+        .map(SpaceOperation::ReadSelfCollection)
+        .unwrap_or(SpaceOperation::ReadSelf);
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
@@ -177,22 +184,13 @@ async fn authorize_sync_access(
         if repo != local || auth.did != local {
             return Err(repo_not_found());
         }
-        authorize_current_space_action(state, &space, &auth.did, false)?;
-        if !auth.oauth_scope.as_deref().is_some_and(|scope| {
-            scope
-                .split_whitespace()
-                .filter_map(SpacePermission::parse)
-                .any(|grant| grant.allows(&space, repo, SpaceOperation::ReadSelf, None))
-        }) {
-            return Err(xrpc_error(
-                StatusCode::FORBIDDEN,
-                "InsufficientScope",
-                "OAuth token does not grant space read access",
-            ));
-        }
+        authorize_current_space_action(state, &space, &auth.did, false).await?;
+        authorize_oauth_scope(state, &auth, &space, operation).await?;
         (space, repo.to_string(), false)
     } else {
-        let (space, repo) = authorize_reader(state, headers, endpoint, space, repo)?;
+        let (space, repo) =
+            authorize_reader(state, headers, endpoint, space, repo, operation)
+                .await?;
         (space, repo, false)
     };
     Ok((space, repo, credential))
@@ -467,6 +465,7 @@ mod tests {
             "com.atproto.space.getLatestCommit",
             &params.0,
             &params.1,
+            None,
             MacProfile::Commit,
         )
         .await
@@ -667,6 +666,7 @@ mod tests {
                 "com.atproto.space.getLatestCommit",
                 &params.0,
                 &params.1,
+                None,
                 MacProfile::Commit
             )
             .await
@@ -687,6 +687,7 @@ mod tests {
                 "com.atproto.space.getLatestCommit",
                 &params.0,
                 &params.1,
+                None,
                 MacProfile::Commit
             )
             .await
@@ -731,6 +732,7 @@ mod tests {
                 "com.atproto.space.getLatestCommit",
                 &params.0,
                 &params.1,
+                None,
                 MacProfile::Commit
             )
             .await

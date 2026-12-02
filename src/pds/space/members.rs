@@ -10,11 +10,11 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 #[derive(Deserialize)]
@@ -32,6 +32,18 @@ pub struct PutMembers {
 pub struct RemoveMembers {
     space: String,
     dids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ListMembers {
+    space: String,
+}
+
+#[derive(Serialize)]
+struct ListedMember {
+    did: String,
+    read: bool,
+    write: bool,
 }
 
 fn change(
@@ -144,4 +156,50 @@ pub async fn remove_members(
         &body.space,
         body.dids.into_iter().map(|did| (did, None)).collect(),
     )
+}
+
+pub async fn list_members(
+    State(state): State<Arc<PdsState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<ListMembers>,
+) -> Response {
+    const METHOD: &str = "com.atproto.memberspace.listMembers";
+    count_request(&state, &headers, addr, METHOD);
+    if !super::is_spaces_enabled(&state) {
+        return super::spaces_disabled_response();
+    }
+    let Some(space) = SpaceUri::from_string(&query.space) else {
+        return xrpc_error(StatusCode::BAD_REQUEST, "InvalidRequest", "Invalid space");
+    };
+    let auth = match authenticate(&state, &headers, "GET", METHOD) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    if let Err(r) = authorize(&auth, &space, SpaceOperation::ReadSelf) {
+        return r;
+    }
+    match state.db.list_space_members(&query.space) {
+        Ok(members) => Json(serde_json::json!({
+            "members": members.into_iter().map(|(did, read, write)| ListedMember { did, read, write }).collect::<Vec<_>>()
+        })).into_response(),
+        Err(PdsDbError::SpaceNotFound(_)) => {
+            xrpc_error(StatusCode::BAD_REQUEST, "SpaceNotFound", "Space not found")
+        }
+        Err(PdsDbError::SpacePolicyMismatch) => xrpc_error(
+            StatusCode::BAD_REQUEST,
+            "PolicyMismatch",
+            "Space does not have a member policy",
+        ),
+        Err(e) => {
+            state
+                .log
+                .error(&format!("[SPACE] Failed to list members: {e}"));
+            xrpc_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "InternalServerError",
+                "Failed to list members",
+            )
+        }
+    }
 }

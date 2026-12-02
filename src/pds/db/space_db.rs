@@ -346,6 +346,118 @@ fn is_private_space_blob_conn(conn: &Connection, cid: &str) -> Result<bool, PdsD
 
 impl PdsDb {
 
+    /// Replace a space policy and its authority-repo publication atomically.
+    pub fn update_space_policy(
+        &self,
+        space: &SpaceUri,
+        policy_json: &str,
+        policy_record: Option<DagCborObject>,
+    ) -> Result<(), PdsDbError> {
+        let uri = space.to_string();
+        let policy: serde_json::Value = serde_json::from_str(policy_json)
+            .map_err(|e| invalid(format!("Invalid policy: {e}")))?;
+        let new_type = policy["$type"]
+            .as_str()
+            .ok_or_else(|| invalid("Policy is missing $type"))?;
+        let policy_write = policy_record
+            .map(|record| {
+                prepare_write(SpaceWrite::Put {
+                    collection: "com.atproto.space.policy".into(),
+                    rkey: "self".into(),
+                    record,
+                })
+            })
+            .transpose()?;
+
+        let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.get_space_write_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old_json: String = tx
+            .query_row(
+                "SELECT PolicyJson FROM Space WHERE Uri = ?1",
+                [&uri],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| PdsDbError::SpaceNotFound(uri.clone()))?;
+        let old_policy: serde_json::Value = serde_json::from_str(&old_json)
+            .map_err(|e| invalid(format!("Invalid stored policy: {e}")))?;
+        let old_type = old_policy["$type"].as_str().unwrap_or_default();
+        let old_publish = old_policy["publishPolicy"].as_bool() == Some(true);
+        let old_publish_members = old_policy["publishMembers"].as_bool() == Some(true);
+        let new_publish = policy["publishPolicy"].as_bool() == Some(true);
+        let new_publish_members = policy["publishMembers"].as_bool() == Some(true);
+        let policy_type_changed = old_type != new_type;
+
+        let mut writes = Vec::new();
+        if new_publish {
+            writes.push(policy_write.ok_or_else(|| {
+                invalid("Published policy record was not prepared")
+            })?);
+        } else if old_publish {
+            writes.push(prepare_write(SpaceWrite::DeleteIfExists {
+                collection: "com.atproto.space.policy".into(),
+                rkey: "self".into(),
+            })?);
+        }
+
+        if policy_type_changed
+            || old_publish_members != new_publish_members
+        {
+            let members: Vec<(String, bool, bool)> = {
+                let mut statement =
+                    tx.prepare("SELECT Did, CanRead, CanWrite FROM SpaceMember WHERE Space = ?1 ORDER BY Did")?;
+                let rows = statement.query_map([&uri], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+                rows.collect::<Result<_, _>>()?
+            };
+            if old_publish_members || policy_type_changed {
+                for (did, _, _) in &members {
+                    writes.push(prepare_write(SpaceWrite::DeleteIfExists {
+                        collection: "com.atproto.memberspace.member".into(),
+                        rkey: did.clone(),
+                    })?);
+                }
+            }
+            if new_publish_members && !policy_type_changed {
+                for (did, read, write) in &members {
+                    let record = crate::pds::user_repo::parse_json_to_dag_cbor(
+                        &serde_json::json!({
+                            "$type": "com.atproto.memberspace.member",
+                            "read": read,
+                            "write": write
+                        }),
+                    )
+                    .map_err(|e| invalid(format!("Invalid member record: {e}")))?;
+                    writes.push(prepare_write(SpaceWrite::Put {
+                        collection: "com.atproto.memberspace.member".into(),
+                        rkey: did.clone(),
+                        record,
+                    })?);
+                }
+            }
+            if policy_type_changed {
+                for (did, _, can_write) in &members {
+                    if *can_write {
+                        super::space_sync_db::remove_writer_tx(&tx, &uri, did)?;
+                    }
+                }
+                tx.execute("DELETE FROM SpaceMember WHERE Space = ?1", [&uri])?;
+            }
+        }
+
+        tx.execute(
+            "UPDATE Space SET PolicyJson = ?2 WHERE Uri = ?1",
+            params![uri, policy_json],
+        )?;
+        if !writes.is_empty() {
+            Self::apply_prepared_space_writes(&tx, space, &space.authority, writes)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Atomically change the member list and, when enabled, its published records.
     pub fn change_space_members(
         &self,
@@ -398,11 +510,56 @@ impl PdsDb {
         Ok(())
     }
 
+    /// List a space's members, rejecting spaces that do not use the member policy.
+    pub fn list_space_members(
+        &self,
+        space: &str,
+    ) -> Result<Vec<(String, bool, bool)>, PdsDbError> {
+        let conn = self.get_connection_read_only()?;
+        let policy: Option<String> = conn
+            .query_row(
+                "SELECT PolicyJson FROM Space WHERE Uri = ?1",
+                [space],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(policy) = policy else {
+            return Err(PdsDbError::SpaceNotFound(space.to_string()));
+        };
+        let policy: serde_json::Value = serde_json::from_str(&policy)
+            .map_err(|e| invalid(format!("Invalid stored policy: {e}")))?;
+        if policy["$type"].as_str() != Some("com.atproto.memberspace.policy") {
+            return Err(PdsDbError::SpacePolicyMismatch);
+        }
+        let mut statement = conn.prepare(
+            "SELECT Did, CanRead, CanWrite FROM SpaceMember WHERE Space = ?1 ORDER BY Did",
+        )?;
+        let rows = statement.query_map([space], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        rows.collect::<Result<_, _>>().map_err(Into::into)
+    }
+
     pub fn space_member_can_read(&self, space: &str, did: &str) -> Result<bool, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         Ok(conn.query_row("SELECT CanRead FROM SpaceMember WHERE Space = ?1 AND Did = ?2",
             params![space, did], |r| r.get::<_, bool>(0)).optional()?.unwrap_or(false))
+    }
+
+    pub fn space_member_access(
+        &self,
+        space: &str,
+        did: &str,
+    ) -> Result<Option<(bool, bool)>, PdsDbError> {
+        let conn = self.get_connection_read_only()?;
+        conn.query_row(
+            "SELECT CanRead, CanWrite FROM SpaceMember WHERE Space = ?1 AND Did = ?2",
+            params![space, did],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     // =========================================================================

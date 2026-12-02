@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::repo_common::*;
 use crate::pds::db::{PdsDbError, SpaceWrite, SpaceWriteResult};
+use crate::pds::oauth::space_permission::SpaceOperation;
 use crate::pds::server::PdsState;
 
 const ENDPOINT: &str = "com.atproto.space.putRecord";
@@ -50,11 +51,6 @@ pub async fn put_space_record(
     Json(body): Json<PutSpaceRecordRequest>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) = match authorize_writer(&state, &headers, ENDPOINT, &body.space, &body.repo)
-    {
-        Ok(v) => v,
-        Err(response) => return response,
-    };
     let (collection, rkey) = match (
         required(&body.collection, "collection"),
         required(&body.rkey, "rkey"),
@@ -67,6 +63,19 @@ pub async fn put_space_record(
     };
     let record = match record_from_json(&collection, record_json) {
         Ok(r) => r,
+        Err(response) => return response,
+    };
+    let (space, repo) = match authorize_writer(
+        &state,
+        &headers,
+        ENDPOINT,
+        &body.space,
+        &body.repo,
+        &[SpaceOperation::Update(&collection)],
+    )
+    .await
+    {
+        Ok(v) => v,
         Err(response) => return response,
     };
 

@@ -16,6 +16,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use super::repo_common::*;
+use crate::pds::oauth::space_permission::SpaceOperation;
 use crate::pds::db::{SpaceWrite, SpaceWriteResult};
 use crate::pds::server::PdsState;
 use crate::pds::user_repo::UserRepo;
@@ -54,11 +55,6 @@ pub async fn create_space_record(
     Json(body): Json<CreateSpaceRecordRequest>,
 ) -> Response {
     count_request(&state, &headers, addr, ENDPOINT);
-    let (space, repo) = match authorize_writer(&state, &headers, ENDPOINT, &body.space, &body.repo)
-    {
-        Ok(v) => v,
-        Err(response) => return response,
-    };
     let collection = match required(&body.collection, "collection") {
         Ok(c) => c.to_string(),
         Err(response) => return response,
@@ -68,6 +64,19 @@ pub async fn create_space_record(
     };
     let record = match record_from_json(&collection, record_json) {
         Ok(r) => r,
+        Err(response) => return response,
+    };
+    let (space, repo) = match authorize_writer(
+        &state,
+        &headers,
+        ENDPOINT,
+        &body.space,
+        &body.repo,
+        &[SpaceOperation::Create(&collection)],
+    )
+    .await
+    {
+        Ok(v) => v,
         Err(response) => return response,
     };
     let rkey = match body.rkey.as_deref() {
