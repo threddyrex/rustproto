@@ -62,7 +62,6 @@ pub async fn admin_spaces(
 struct Dashboard {
     spaces: Vec<Vec<String>>,
     repos: Vec<Vec<String>>,
-    registrations: Vec<Vec<String>>,
     notices: Vec<Vec<String>>,
     sync_registrations: Vec<Vec<String>>,
     deliveries: Vec<Vec<String>>,
@@ -107,12 +106,6 @@ fn load_dashboard(conn: &Connection) -> rusqlite::Result<Dashboard> {
              FROM SpaceRepo r LEFT JOIN SpaceRecord s ON s.Space = r.Space AND s.Repo = r.Repo
              GROUP BY r.Space, r.Repo, r.Rev ORDER BY r.Space, r.Repo",
             5,
-        )?,
-        registrations: query_rows(
-            conn,
-            "SELECT SpaceUri, Service, CreatedDate FROM SpaceNotifyRegistration
-             ORDER BY CreatedDate DESC, SpaceUri, Service",
-            3,
         )?,
         notices: query_rows(
             conn,
@@ -204,12 +197,6 @@ fn build_page(hostname: &str, data: &Dashboard) -> String {
         ],
         &data.repos,
     );
-    let registrations = table(
-        "Notification registrations",
-        "Services registered for space activity notifications.",
-        &["Space URI", "Service", "Created"],
-        &data.registrations,
-    );
     let notices = table(
         "Pending repo notices",
         "Repo updates awaiting notification to the space authority.",
@@ -247,7 +234,7 @@ th, td {{ vertical-align: top; overflow-wrap: anywhere; max-width: 360px; }}
 section p {{ margin: 0; }}
 @media (max-width: 700px) {{ .container {{ margin-right: 0; }} }}
 </style></head><body><div class="container">{navbar}<h1>Spaces</h1>
-{spaces}{repos}{registrations}{notices}{sync_registrations}{deliveries}</div></body></html>"#,
+{spaces}{repos}{notices}{sync_registrations}{deliveries}</div></body></html>"#,
         hostname = escape_html(hostname),
         base = get_base_styles(),
         nav_css = get_navbar_css(),
@@ -265,19 +252,16 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let log = Logger::default_logger();
         PdsDb::create_table_space(&conn, &log).unwrap();
-        PdsDb::create_table_space_notify_registration(&conn, &log).unwrap();
         PdsDb::create_tables_space_repo(&conn, &log).unwrap();
         conn.execute_batch(
             "INSERT INTO Space VALUES ('local', 'owner', 'type', 'key', '<script>', '{}', '2026');
              INSERT INTO SpaceRepo VALUES ('remote', 'repo', 'rev', X'00');
              INSERT INTO SpaceRecord VALUES ('remote', 'repo', 'collection', 'key', 'cid', X'00', 'rev', '2026');
-             INSERT INTO SpaceNotifyRegistration VALUES ('local', 'service', '2026');
              INSERT INTO SpaceRepoNotice VALUES ('remote', 'repo', 'rev', X'00', 3, '2026');"
         ).unwrap();
         let data = load_dashboard(&conn).unwrap();
         assert_eq!(data.spaces.len(), 1);
         assert_eq!(data.repos[0], ["remote", "repo", "rev", "1", "2026"]);
-        assert_eq!(data.registrations.len(), 1);
         assert_eq!(data.notices[0][3], "3");
         assert!(data.sync_registrations.is_empty());
         assert!(data.deliveries.is_empty());
@@ -290,7 +274,7 @@ mod tests {
     #[test]
     fn empty_dashboard_shows_empty_tables() {
         let html = build_page("host", &Dashboard::default());
-        assert_eq!(html.matches("None found.").count(), 6);
+        assert_eq!(html.matches("None found.").count(), 5);
     }
 
     #[test]
@@ -298,7 +282,6 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let log = Logger::default_logger();
         PdsDb::create_table_space(&conn, &log).unwrap();
-        PdsDb::create_table_space_notify_registration(&conn, &log).unwrap();
         PdsDb::create_tables_space_repo(&conn, &log).unwrap();
         conn.execute_batch(
             "CREATE TABLE SpaceSyncRegistration (Space TEXT, Endpoint TEXT, Token TEXT, Expires INTEGER);
