@@ -265,6 +265,7 @@ impl PdsRunner {
             .route("/admin/spaces/", axum::routing::get(admin::admin_spaces))
             .route("/admin/deletelegacysession", axum::routing::post(admin::admin_delete_legacy_session))
             .route("/admin/deleteoauthsession", axum::routing::post(admin::admin_delete_oauth_session))
+            .route("/admin/deletealloauthsessions", axum::routing::post(admin::admin_delete_all_oauth_sessions))
             .route("/admin/deleteadminsession", axum::routing::post(admin::admin_delete_admin_session))
             .route("/admin/stats", axum::routing::get(admin::admin_stats))
             .route("/admin/stats/", axum::routing::get(admin::admin_stats))
@@ -279,6 +280,7 @@ impl PdsRunner {
             .route("/admin/passkeys/", axum::routing::get(admin::admin_passkeys))
             .route("/admin/deletepasskey", axum::routing::post(admin::admin_delete_passkey))
             .route("/admin/deletepasskeychallenge", axum::routing::post(admin::admin_delete_passkey_challenge))
+            .route("/admin/deleteallpasskeychallenges", axum::routing::post(admin::admin_delete_all_passkey_challenges))
             .route("/admin/config", axum::routing::get(admin::admin_config_get).post(admin::admin_config_post))
             .route("/admin/config/", axum::routing::get(admin::admin_config_get).post(admin::admin_config_post))
             .route("/admin/actions", axum::routing::get(admin::admin_actions_get).post(admin::admin_actions_post))
@@ -394,4 +396,115 @@ pub enum PdsRunnerError {
 
     #[error("IO error: {0}")]
     IoError(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::to_bytes, http::{Request, StatusCode, header}};
+    use tower::ServiceExt;
+    use crate::pds::db::{AdminSession, LegacySession, OauthSession, Passkey, PasskeyChallenge};
+    use crate::pds::installer::Installer;
+
+    #[tokio::test]
+    async fn delete_all_oauth_sessions_requires_admin_and_preserves_other_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Box::leak(Box::new(Logger::default_logger()));
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, log, false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        db.set_config_property_bool("FeatureEnabled_AdminDashboard", true).unwrap();
+        let now = PdsDb::get_current_datetime_for_db();
+        db.insert_admin_session(&AdminSession {
+            session_id: "admin".into(), ip_address: "127.0.0.1".into(),
+            user_agent: String::new(), created_date: now.clone(),
+            auth_type: "Legacy".into(), last_used_date: now.clone(),
+        }).unwrap();
+        db.create_legacy_session(&LegacySession {
+            created_date: now.clone(), access_jwt: "access".into(),
+            refresh_jwt: "refresh".into(), ip_address: "127.0.0.1".into(),
+            user_agent: String::new(), last_used_date: now.clone(),
+        }).unwrap();
+        for id in ["one", "two"] {
+            db.insert_oauth_session(&OauthSession {
+                session_id: id.into(), client_id: "client".into(), scope: "atproto".into(),
+                requested_scope: "atproto".into(), dpop_jwk_thumbprint: id.into(),
+                refresh_token: id.into(), refresh_token_expires_date: now.clone(),
+                created_date: now.clone(), ip_address: "127.0.0.1".into(),
+                auth_type: "Passkey".into(), last_used_date: now.clone(),
+            }).unwrap();
+            db.insert_passkey_challenge(&PasskeyChallenge {
+                challenge: id.into(), created_date: now.clone(),
+            }).unwrap();
+        }
+        db.insert_passkey(&Passkey {
+            name: "key".into(), created_date: now.clone(),
+            credential_id: "credential".into(), public_key: "public".into(),
+        }).unwrap();
+        let state = Arc::new(PdsState { log, lfs, db });
+        let runner = PdsRunner {
+            state: state.clone(), listen_scheme: "http".into(),
+            listen_host: "127.0.0.1".into(), listen_port: 0,
+        };
+        let app = runner.build_router();
+        let request = |method: &str, path: &str, cookie: Option<&str>| {
+            let mut builder = Request::builder().method(method).uri(path);
+            if let Some(cookie) = cookie {
+                builder = builder.header(header::COOKIE, cookie);
+            }
+            let mut request = builder.body(Body::empty()).unwrap();
+            request.extensions_mut().insert(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()));
+            request
+        };
+
+        let response = app.clone().oneshot(request("POST", "/admin/deletealloauthsessions", None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/admin/login");
+        assert_eq!(state.db.get_all_oauth_sessions().unwrap().len(), 2);
+        let response = app.clone().oneshot(request("POST", "/admin/deleteallpasskeychallenges", None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/admin/login");
+        assert_eq!(state.db.get_all_passkey_challenges().unwrap().len(), 2);
+
+        let cookie = Some("adminSessionId=admin");
+        let response = app.clone().oneshot(request("GET", "/admin/sessions", cookie)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = String::from_utf8(to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+        assert!(html.contains("action=\"/admin/deletealloauthsessions\""));
+        assert!(html.contains("confirm('Are you sure you want to delete all OAuth sessions?')"));
+        assert!(html.contains("action=\"/admin/deleteallpasskeychallenges\""));
+        assert!(html.contains("confirm('Are you sure you want to delete all passkey challenges?')"));
+
+        state.db.set_config_property_bool("FeatureEnabled_AdminDashboard", false).unwrap();
+        let response = app.clone().oneshot(request("POST", "/admin/deletealloauthsessions", cookie)).await.unwrap();
+        assert_eq!(response.headers()[header::LOCATION], "/admin/login");
+        assert_eq!(state.db.get_all_oauth_sessions().unwrap().len(), 2);
+        let response = app.clone().oneshot(request("POST", "/admin/deleteallpasskeychallenges", cookie)).await.unwrap();
+        assert_eq!(response.headers()[header::LOCATION], "/admin/login");
+        assert_eq!(state.db.get_all_passkey_challenges().unwrap().len(), 2);
+        state.db.set_config_property_bool("FeatureEnabled_AdminDashboard", true).unwrap();
+
+        let response = app.clone().oneshot(request("POST", "/admin/deleteallpasskeychallenges", cookie)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/admin/sessions");
+        assert!(state.db.get_all_passkey_challenges().unwrap().is_empty());
+        assert_eq!(state.db.get_all_passkeys().unwrap().len(), 1);
+        assert_eq!(state.db.get_all_oauth_sessions().unwrap().len(), 2);
+        assert_eq!(state.db.get_all_admin_sessions().unwrap().len(), 1);
+        assert_eq!(state.db.get_all_legacy_sessions().unwrap().len(), 1);
+
+        let response = app.clone().oneshot(request("POST", "/admin/deletealloauthsessions", cookie)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/admin/sessions");
+        assert!(state.db.get_all_oauth_sessions().unwrap().is_empty());
+        assert_eq!(state.db.get_all_admin_sessions().unwrap().len(), 1);
+        assert_eq!(state.db.get_all_legacy_sessions().unwrap().len(), 1);
+
+        state.db.get_connection().unwrap().execute("DROP TABLE OauthSession", []).unwrap();
+        let response = app.clone().oneshot(request("POST", "/admin/deletealloauthsessions", cookie)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        state.db.get_connection().unwrap().execute("DROP TABLE PasskeyChallenge", []).unwrap();
+        let response = app.oneshot(request("POST", "/admin/deleteallpasskeychallenges", cookie)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

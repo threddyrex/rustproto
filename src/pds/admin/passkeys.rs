@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{ConnectInfo, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Form,
 };
@@ -216,6 +216,34 @@ pub async fn admin_delete_passkey_challenge(
                 state.log.error(&format!("Failed to delete passkey challenge: {}", e));
             }
         }
+    }
+
+    Redirect::to("/admin/sessions").into_response()
+}
+
+/// Handle POST /admin/deleteallpasskeychallenges - Delete all passkey challenges.
+pub async fn admin_delete_all_passkey_challenges(
+    State(state): State<Arc<PdsState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    cookies: Cookies,
+) -> impl IntoResponse {
+    let (ip_address, user_agent) = get_caller_info(&headers, Some(addr));
+
+    if !is_admin_enabled(&state.db) || !is_authenticated(&state.db, &cookies, &ip_address) {
+        return Redirect::to("/admin/login").into_response();
+    }
+
+    let stat_key = StatisticKey {
+        name: "admin/deleteallpasskeychallenges".to_string(),
+        ip_address,
+        user_agent,
+    };
+    let _ = state.db.increment_statistic_for_endpoint(&stat_key);
+
+    if let Err(e) = state.db.delete_all_passkey_challenges() {
+        state.log.error(&format!("Failed to delete all passkey challenges: {}", e));
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete passkey challenges").into_response();
     }
 
     Redirect::to("/admin/sessions").into_response()
