@@ -355,10 +355,6 @@ impl PdsDb {
         let _guard = SPACE_REPO_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut conn = self.get_space_write_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS SpaceMember (
-            Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
-            PRIMARY KEY (Space, Did)
-        );")?;
         let uri = space.to_string();
         let policy: String = tx.query_row("SELECT PolicyJson FROM Space WHERE Uri = ?1", [&uri], |r| r.get(0))
             .optional()?.ok_or_else(|| PdsDbError::SpaceNotFound(uri.clone()))?;
@@ -405,10 +401,6 @@ impl PdsDb {
     pub fn space_member_can_read(&self, space: &str, did: &str) -> Result<bool, PdsDbError> {
         let conn = self.get_connection()?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS SpaceMember (
-            Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
-            PRIMARY KEY (Space, Did)
-        );")?;
         Ok(conn.query_row("SELECT CanRead FROM SpaceMember WHERE Space = ?1 AND Did = ?2",
             params![space, did], |r| r.get::<_, bool>(0)).optional()?.unwrap_or(false))
     }
@@ -435,6 +427,26 @@ impl PdsDb {
                 CreatedDate TEXT NOT NULL
             )",
             [],
+        )?;
+        Ok(())
+    }
+
+    /// Create membership and credential security tables.
+    pub fn create_tables_space_access(conn: &Connection, log: &Logger) -> Result<(), PdsDbError> {
+        log.info("table: SpaceMember, SpaceDelegationReplay, SpaceCredentialRevocation");
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS SpaceMember (
+                Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
+                PRIMARY KEY (Space, Did)
+            );
+            CREATE TABLE IF NOT EXISTS SpaceDelegationReplay (
+                Issuer TEXT NOT NULL, Jti TEXT NOT NULL, Expires INTEGER NOT NULL,
+                PRIMARY KEY (Issuer, Jti)
+            );
+            CREATE TABLE IF NOT EXISTS SpaceCredentialRevocation (
+                Space TEXT NOT NULL, Jti TEXT NOT NULL, Expires INTEGER NOT NULL,
+                PRIMARY KEY (Space, Jti)
+            );",
         )?;
         Ok(())
     }

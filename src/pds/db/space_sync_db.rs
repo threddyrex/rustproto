@@ -315,9 +315,6 @@ impl PdsDb {
         )?;
         tx.execute("DELETE FROM SpaceSyncRegistration WHERE Space=?1", [space])?;
         tx.execute("DELETE FROM SpaceSyncWriter WHERE Space=?1", [space])?;
-        tx.execute("CREATE TABLE IF NOT EXISTS SpaceMember (
-            Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
-            PRIMARY KEY (Space, Did))", [])?;
         tx.execute("DELETE FROM SpaceMember WHERE Space=?1", [space])?;
         for table in [
             "SpaceRecordBlob",
@@ -445,10 +442,6 @@ impl PdsDb {
                 r.get(0)
             })?;
         if repo != owner && parsed["$type"].as_str() == Some("com.atproto.memberspace.policy") {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS SpaceMember (
-                Space TEXT NOT NULL, Did TEXT NOT NULL, CanRead INTEGER NOT NULL, CanWrite INTEGER NOT NULL,
-                PRIMARY KEY (Space, Did)
-            );")?;
             let member: Option<bool> = tx
                 .query_row(
                     "SELECT CanWrite FROM SpaceMember WHERE Space=?1 AND Did=?2",

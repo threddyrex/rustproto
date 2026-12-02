@@ -58,6 +58,34 @@ fn create_space_row(db: &PdsDb, space: &SpaceUri) {
 }
 
 #[test]
+fn installer_creates_space_access_tables_without_clearing_existing_rows() {
+    let (_db, lfs) = setup();
+    let conn = Connection::open(lfs.get_path_pds_db()).unwrap();
+    conn.execute_batch(
+        "DROP TABLE SpaceMember;
+         DROP TABLE SpaceDelegationReplay;
+         DROP TABLE SpaceCredentialRevocation;",
+    ).unwrap();
+    drop(conn);
+
+    Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+    let conn = Connection::open(lfs.get_path_pds_db()).unwrap();
+    conn.execute_batch(
+        "INSERT INTO SpaceMember VALUES ('space', 'did:example:member', 1, 0);
+         INSERT INTO SpaceDelegationReplay VALUES ('issuer', 'token', 123);
+         INSERT INTO SpaceCredentialRevocation VALUES ('space', 'credential', 123);",
+    ).unwrap();
+    drop(conn);
+
+    Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+    let conn = Connection::open(lfs.get_path_pds_db()).unwrap();
+    for table in ["SpaceMember", "SpaceDelegationReplay", "SpaceCredentialRevocation"] {
+        let count: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1, "{table}");
+    }
+}
+
+#[test]
 fn membership_updates_and_published_records_are_atomic() {
     let (db, _) = setup();
     let space = space();

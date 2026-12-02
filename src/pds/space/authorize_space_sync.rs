@@ -188,12 +188,6 @@ pub(super) fn consume_single_use(
     let mut conn = state.db.get_connection()?;
     conn.busy_timeout(Duration::from_secs(10))?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS SpaceDelegationReplay (
-            Issuer TEXT NOT NULL, Jti TEXT NOT NULL, Expires INTEGER NOT NULL,
-            PRIMARY KEY (Issuer, Jti)
-        );",
-    )?;
     tx.execute(
         "DELETE FROM SpaceDelegationReplay WHERE Expires <= ?1",
         [chrono::Utc::now().timestamp() - 5],
