@@ -24,7 +24,7 @@ pub use config::{admin_config_get, admin_config_post};
 pub use home::admin_home;
 pub use login::{admin_login_get, admin_login_post, admin_logout, get_caller_info};
 pub use sessions::{
-    admin_sessions, admin_delete_legacy_session, admin_delete_oauth_session,
+    admin_sessions, admin_delete_legacy_session, admin_delete_oauth_session, admin_delete_all_oauth_sessions,
     admin_delete_admin_session,
 };
 pub use spaces::admin_spaces;
@@ -36,7 +36,7 @@ pub use stats_ip::admin_stats_ip;
 pub use stats_writes::admin_stats_writes;
 pub use actions::{admin_actions_get, admin_actions_post};
 pub use passkey_auth::{admin_passkey_authentication_options, admin_authenticate_passkey};
-pub use passkeys::{admin_passkeys, admin_delete_passkey, admin_delete_passkey_challenge};
+pub use passkeys::{admin_passkeys, admin_delete_passkey, admin_delete_passkey_challenge, admin_delete_all_passkey_challenges};
 pub use register_passkey::{admin_register_passkey_get, admin_passkey_registration_options, admin_register_passkey_post};
 
 // =============================================================================
