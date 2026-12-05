@@ -5,8 +5,6 @@ This is a third-party implementation of an atproto PDS. It is a Rust port of [dn
 
 For info on how to implement a PDS from scratch, check out [Ten Steps to a PDS](/docs/articles/ten-steps-to-a-pds.md).
 
-Atproto spaces support is in progress. Check out [Ten Steps to Spaces in rustproto](/docs/todo/spaces-plan.md).
-
 *(Note: rustproto is an independent, community-driven project and is not affiliated with, sponsored by, or endorsed by Bluesky Social, PBC.)*
 
 
