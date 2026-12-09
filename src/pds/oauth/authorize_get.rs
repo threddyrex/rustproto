@@ -163,6 +163,19 @@ fn format_scope_item(scope: &str, space_titles: &HashMap<String, String>) -> Str
     }
 }
 
+fn format_scope_details(scope: &str, space_titles: &HashMap<String, String>) -> String {
+    let tokens = scope.split_whitespace();
+    let count = tokens.clone().count();
+    let suffix = if count == 1 { "" } else { "s" };
+    let items: String = tokens.map(|s| format_scope_item(s, space_titles)).collect();
+    format!(
+        r#"<details class="scope-details">
+<summary>{count} scope{suffix}</summary>
+<ul class="scope-list scope-indent">{items}</ul>
+</details>"#
+    )
+}
+
 /// Generate the HTML authorization form.
 pub fn generate_auth_form(
     request_uri: &str,
@@ -176,16 +189,10 @@ pub fn generate_auth_form(
     let safe_request_uri = html_encode(request_uri);
     let safe_client_id = html_encode(client_id);
 
-    // Build the "requested permissions" section. Split the raw scope into one
-    // list item per token so it can be indented consistently with the resolved
-    // breakdown below.
-    let requested_items: String = scope
-        .split_whitespace()
-        .map(|s| format_scope_item(s, space_titles))
-        .collect();
+    let requested_details = format_scope_details(scope, space_titles);
     let requested_section = format!(
         r#"<h2 class="perm-heading">Requested permissions</h2>
-<ul class="scope-list scope-indent">{requested_items}</ul>"#
+{requested_details}"#
     );
 
     // Build the "will be granted" section. The requested scope can contain opaque
@@ -194,14 +201,11 @@ pub fn generate_auth_form(
     // breakdown when it differs from the raw request (i.e. something was expanded),
     // to avoid redundant noise for already-concrete scopes.
     let resolved_section = if !resolved_scope.is_empty() && resolved_scope != scope {
-        let items: String = resolved_scope
-            .split_whitespace()
-            .map(|s| format_scope_item(s, space_titles))
-            .collect();
+        let details = format_scope_details(resolved_scope, space_titles);
         format!(
             r#"<h2 class="perm-heading">Granted permissions</h2>
 <p class="perm-subtitle">The requested permissions above expand to the following, which will be granted:</p>
-<ul class="scope-list scope-indent">{items}</ul>"#
+{details}"#
         )
     } else {
         String::new()
@@ -360,6 +364,9 @@ pub fn generate_auth_form(
     ul.scope-list code {{ display: inline-block; word-break: break-all; }}
     .space-title {{ margin-left: 8px; color: #8899a6; }}
     ul.scope-indent {{ margin-left: 24px; }}
+    .scope-details {{ margin-bottom: 16px; }}
+    .scope-details summary {{ color: #1d9bf0; cursor: pointer; }}
+    .scope-details[open] summary {{ margin-bottom: 8px; }}
     h2.perm-heading {{ color: #e7e9ea; font-size: 18px; font-weight: 700; margin: 24px 0 8px 0; }}
     p.perm-subtitle {{ color: #8899a6; margin: 0 0 8px 0; }}
     a {{ color: #1d9bf0; text-decoration: none; }}
@@ -415,6 +422,45 @@ pub fn generate_auth_form(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consent_form_collapses_requested_and_expanded_scopes() {
+        let html = generate_auth_form(
+            "request",
+            "client",
+            "atproto\tinclude:com.example.permissions\n",
+            "atproto repo:com.example.post?action=read blob:image/*",
+            &HashMap::new(),
+            false,
+            true,
+        );
+        assert_eq!(html.matches(r#"<details class="scope-details">"#).count(), 2);
+        assert!(html.contains("<summary>2 scopes</summary>"));
+        assert!(html.contains("<summary>3 scopes</summary>"));
+        assert!(html.contains("<li><code>include:com.example.permissions</code></li>"));
+        assert!(html.contains("<li><code>repo:com.example.post?action=read</code></li>"));
+        assert!(!html.contains(r#"<details class="scope-details" open"#));
+        assert!(html.contains("Authorize with Passkey"));
+        assert!(html.contains("Authorize with Password"));
+    }
+
+    #[test]
+    fn consent_form_counts_empty_and_single_scopes_without_redundant_expansion() {
+        for (scope, summary) in [("", "0 scopes"), ("atproto", "1 scope")] {
+            let html = generate_auth_form(
+                "request",
+                "client",
+                scope,
+                scope,
+                &HashMap::new(),
+                false,
+                false,
+            );
+            assert!(html.contains(&format!("<summary>{summary}</summary>")));
+            assert_eq!(html.matches(r#"<details class="scope-details">"#).count(), 1);
+            assert!(!html.contains("Granted permissions"));
+        }
+    }
 
     #[test]
     fn consent_form_shows_space_type_titles_as_escaped_text() {
