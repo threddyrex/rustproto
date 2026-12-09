@@ -21,17 +21,32 @@ fn setup() -> (tempfile::TempDir, LocalFileSystem, PdsDb) {
     (dir, lfs, db)
 }
 
+fn setup_without_kem_key() -> (tempfile::TempDir, LocalFileSystem, PdsDb) {
+    let (dir, lfs, db) = setup();
+    db.get_connection()
+        .unwrap()
+        .execute(
+            "DELETE FROM ConfigProperty WHERE Key = ?1",
+            ["UserKemPrivateKeyMultibase"],
+        )
+        .unwrap();
+    assert!(get_kem_key(&db).unwrap().is_none());
+    (dir, lfs, db)
+}
+
 #[test]
 fn install_and_backfill_preserve_usable_key() {
     let (_dir, lfs, db) = setup();
-    assert!(get_kem_key(&db).unwrap().is_none());
+    let key = get_kem_key(&db).unwrap().unwrap();
+    let public = kem_did_key(&key.public_key());
+    Installer::install_db(&lfs, logger(), false).unwrap();
+    assert_eq!(ensure_kem_key(&db).unwrap(), public);
     Installer::install_config(&lfs, logger(), "https", "localhost", 443).unwrap();
     assert_eq!(
         db.get_config_property("AtprotoProxyAllowedEndpointPrefixes")
             .unwrap(),
         "/xrpc/app.bsky.,/xrpc/chat.bsky."
     );
-    let public = ensure_kem_key(&db).unwrap();
     assert_eq!(ensure_kem_key(&db).unwrap(), public);
     parse_kem_did_key(&public).unwrap();
     let key = get_kem_key(&db).unwrap().unwrap();
@@ -46,7 +61,7 @@ fn install_and_backfill_preserve_usable_key() {
 
 #[test]
 fn backfill_is_idempotent_and_rejects_invalid_existing_key() {
-    let (_dir, _lfs, db) = setup();
+    let (_dir, _lfs, db) = setup_without_kem_key();
     let public = ensure_kem_key(&db).unwrap();
     assert_eq!(ensure_kem_key(&db).unwrap(), public);
     db.set_config_property("UserKemPrivateKeyMultibase", "invalid")
@@ -61,7 +76,7 @@ fn backfill_is_idempotent_and_rejects_invalid_existing_key() {
 
 #[test]
 fn cli_backfill_prints_only_public_key() {
-    let (dir, _lfs, db) = setup();
+    let (dir, _lfs, db) = setup_without_kem_key();
     let run = || {
         std::process::Command::new(env!("CARGO_BIN_EXE_rustproto"))
             .args(["/command", "EnsureKemKey", "/dataDir"])
@@ -88,7 +103,7 @@ fn cli_backfill_prints_only_public_key() {
 
 #[tokio::test]
 async fn did_document_publishes_only_public_key_and_handles_old_installations() {
-    let (_dir, lfs, db) = setup();
+    let (_dir, lfs, db) = setup_without_kem_key();
     db.set_config_property("UserDid", "did:web:example.com")
         .unwrap();
     db.set_config_property("UserHandle", "example.com").unwrap();
