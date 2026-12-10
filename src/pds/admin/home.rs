@@ -193,16 +193,19 @@ fn build_config_table(db: &PdsDb) -> String {
         _ => "<span class=\"dimmed\">empty</span>".to_string(),
     };
     rows.push(row("AzureStorageSASURL", sas_url_masked, "Azure Storage SAS URL used for backups (secret - masked). Set it on the Config page."));
-    let blob_sas_url_masked = match db.get_config_property("AzureStorageSASURL_Blobs") {
-        Ok(v) if !v.is_empty() => mask_secret(&v),
-        _ => "<span class=\"dimmed\">empty</span>".to_string(),
-    };
-    rows.push(row("AzureStorageSASURL_Blobs", blob_sas_url_masked, "Azure Storage SAS URL for blob backups (secret - masked). Set it on the Config page."));
     let db_sas_url_masked = match db.get_config_property("AzureStorageSASURL_Db") {
         Ok(v) if !v.is_empty() => mask_secret(&v),
         _ => "<span class=\"dimmed\">empty</span>".to_string(),
     };
     rows.push(row("AzureStorageSASURL_Db", db_sas_url_masked, "Azure Storage SAS URL for database backups (secret - masked). Set it on the Config page."));
+
+    // Storage section
+    rows.push(section("Storage"));
+    let blob_sas_url_masked = match db.get_config_property("AzureStorageSASURL_Blobs") {
+        Ok(v) if !v.is_empty() => mask_secret(&v),
+        _ => "<span class=\"dimmed\">empty</span>".to_string(),
+    };
+    rows.push(row("AzureStorageSASURL_Blobs", blob_sas_url_masked, "Azure Storage SAS URL reserved for future blob storage (secret - masked). Set it on the Config page."));
 
     rows.join("\n")
 }
@@ -262,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_sas_urls_are_read_only_and_masked() {
+    fn storage_and_backup_sas_urls_are_read_only_and_masked() {
         let dir = tempfile::tempdir().unwrap();
         let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
         Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
@@ -285,5 +288,20 @@ mod tests {
             db.set_config_property(key, "").unwrap();
             assert!(build_config_table(&db).contains(&empty_cell));
         }
+
+    }
+
+    #[test]
+    fn blob_storage_is_in_last_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        let table = build_config_table(&db);
+        let storage = table.rfind("<tr class=\"section-header\"><td colspan=\"3\">").unwrap();
+        assert!(table[storage..].starts_with("<tr class=\"section-header\"><td colspan=\"3\">Storage</td></tr>"));
+        assert!(table[storage..].contains("AzureStorageSASURL_Blobs"));
+        assert!(!table[storage..].contains("AzureStorageSASURL_Db"));
+        assert!(!table[..storage].contains("AzureStorageSASURL_Blobs"));
     }
 }
