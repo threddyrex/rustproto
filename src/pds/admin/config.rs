@@ -48,8 +48,8 @@ const ALLOWED_CONFIG_KEYS: &[&str] = &[
     "AppViewHostName",
     "LogXrpcEndpoints",
     "AzureStorageSASURL",
-    "AzureStorageSASURL_Blobs",
     "AzureStorageSASURL_Db",
+    "AzureStorageSASURL_Blobs",
 ];
 
 /// Form data for setting a config property.
@@ -353,16 +353,17 @@ fn render_config_page(db: &PdsDb) -> Html<String> {
         <td>Azure Storage SAS URL used for backups (secret - masked). Click Set to enter a new value.</td>
     </tr>
     <tr>
-        <td class="key-name">AzureStorageSASURL_Blobs</td>
-        <td>{azure_storage_sas_url_blobs}</td>
-        <td><button class="set-btn" onclick="setConfig('AzureStorageSASURL_Blobs', '')">Set</button></td>
-        <td>Azure Storage SAS URL for blob backups (secret - masked). Click Set to enter a new value.</td>
-    </tr>
-    <tr>
         <td class="key-name">AzureStorageSASURL_Db</td>
         <td>{azure_storage_sas_url_db}</td>
         <td><button class="set-btn" onclick="setConfig('AzureStorageSASURL_Db', '')">Set</button></td>
         <td>Azure Storage SAS URL for database backups (secret - masked). Click Set to enter a new value.</td>
+    </tr>
+    <tr class="section-header"><td colspan="4">Storage</td></tr>
+    <tr>
+        <td class="key-name">AzureStorageSASURL_Blobs</td>
+        <td>{azure_storage_sas_url_blobs}</td>
+        <td><button class="set-btn" onclick="setConfig('AzureStorageSASURL_Blobs', '')">Set</button></td>
+        <td>Azure Storage SAS URL reserved for future blob storage (secret - masked). Click Set to enter a new value.</td>
     </tr>
 </table>
 <script>
@@ -466,8 +467,9 @@ function setBoolConfig(key, value) {{
         log_xrpc_endpoints_js = get_config_value_for_js(db, "LogXrpcEndpoints"),
         // Backups section
         azure_storage_sas_url = get_masked_config_value(db, "AzureStorageSASURL"),
-        azure_storage_sas_url_blobs = get_masked_config_value(db, "AzureStorageSASURL_Blobs"),
         azure_storage_sas_url_db = get_masked_config_value(db, "AzureStorageSASURL_Db"),
+        // Storage section
+        azure_storage_sas_url_blobs = get_masked_config_value(db, "AzureStorageSASURL_Blobs"),
     );
 
     Html(html)
@@ -568,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_sas_urls_are_editable_and_masked() {
+    fn storage_and_backup_sas_urls_are_editable_and_masked() {
         let dir = tempfile::tempdir().unwrap();
         let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
         Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
@@ -593,5 +595,21 @@ mod tests {
             db.set_config_property(key, "").unwrap();
             assert!(render_config_page(&db).0.contains(&empty_cell));
         }
+
+    }
+
+    #[test]
+    fn blob_storage_is_in_last_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let lfs = LocalFileSystem::initialize_with_create(dir.path()).unwrap();
+        Installer::install_db(&lfs, &Logger::default_logger(), false).unwrap();
+        let db = PdsDb::connect(&lfs).unwrap();
+        let page = render_config_page(&db).0;
+        let storage = page.rfind("<tr class=\"section-header\"><td colspan=\"4\">").unwrap();
+        let table_end = page[storage..].find("</table>").unwrap() + storage;
+        assert!(page[storage..].starts_with("<tr class=\"section-header\"><td colspan=\"4\">Storage</td></tr>"));
+        assert!(page[storage..table_end].contains("AzureStorageSASURL_Blobs"));
+        assert!(!page[storage..table_end].contains("AzureStorageSASURL_Db"));
+        assert!(!page[..storage].contains("AzureStorageSASURL_Blobs"));
     }
 }
