@@ -363,7 +363,7 @@ fn render_config_page(db: &PdsDb) -> Html<String> {
         <td class="key-name">AzureStorageSASURL_Blobs</td>
         <td>{azure_storage_sas_url_blobs}</td>
         <td><button class="set-btn" onclick="setConfig('AzureStorageSASURL_Blobs', '')">Set</button></td>
-        <td>Azure Storage SAS URL reserved for future blob storage (secret - masked). Click Set to enter a new value.</td>
+        <td>Azure container SAS URL for blob storage (secret - masked). When empty, uses local files. Existing blobs are not migrated. Click Set to enter a new value.</td>
     </tr>
 </table>
 <script>

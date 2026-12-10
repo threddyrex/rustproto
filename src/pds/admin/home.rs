@@ -205,7 +205,7 @@ fn build_config_table(db: &PdsDb) -> String {
         Ok(v) if !v.is_empty() => mask_secret(&v),
         _ => "<span class=\"dimmed\">empty</span>".to_string(),
     };
-    rows.push(row("AzureStorageSASURL_Blobs", blob_sas_url_masked, "Azure Storage SAS URL reserved for future blob storage (secret - masked). Set it on the Config page."));
+    rows.push(row("AzureStorageSASURL_Blobs", blob_sas_url_masked, "Azure container SAS URL for blob storage (secret - masked). When empty, uses local files. Existing blobs are not migrated."));
 
     rows.join("\n")
 }
