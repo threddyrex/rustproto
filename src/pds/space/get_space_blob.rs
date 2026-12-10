@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use super::repo_common::*;
 use super::sync_read_auth::authorize_repo_read;
-use crate::pds::blob_db::{BlobDb, create_blob_db};
+use crate::pds::blob_db::{BlobDb, BlobDbError, create_blob_db};
 use crate::pds::server::PdsState;
 
 const ENDPOINT: &str = "com.atproto.space.getBlob";
@@ -60,15 +60,22 @@ pub async fn get_space_blob(
         Ok(None) => return blob_not_found(),
         Err(e) => return db_error_response(&state, ENDPOINT, e),
     };
-    let blob_db = create_blob_db(&state.lfs, state.log);
-    let bytes = match blob_db.get_blob_bytes(cid) {
+    let blob_db = match create_blob_db(&state.lfs, state.log, &state.db) {
+        Ok(db) => db,
+        Err(e) => {
+            state.log.error(&format!("[SPACE] [GET_BLOB] storage initialization failed: {}", e));
+            return xrpc_error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError", "Blob storage unavailable");
+        }
+    };
+    let bytes = match blob_db.get_blob_bytes(cid).await {
         Ok(bytes) => bytes,
+        Err(BlobDbError::NotFound(_)) => return blob_not_found(),
         Err(e) => {
             state.log.error(&format!(
-                "[SPACE] [GET_BLOB] missing bytes for {}: {}",
+                "[SPACE] [GET_BLOB] failed to read bytes for {}: {}",
                 cid, e
             ));
-            return blob_not_found();
+            return xrpc_error(StatusCode::INTERNAL_SERVER_ERROR, "InternalError", "Blob storage unavailable");
         }
     };
 

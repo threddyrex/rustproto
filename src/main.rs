@@ -121,7 +121,7 @@ async fn main() {
         "startfirehoseconsumer" => cmd_start_firehose_consumer(&arguments).await,
         "syncgetrecord" => cmd_sync_get_record(&arguments).await,
         "syncgetrecordlocal" => cmd_sync_get_record_local(&arguments),
-        "syncrepo" => cmd_sync_repo(&arguments),
+        "syncrepo" => cmd_sync_repo(&arguments).await,
         "testapplywritesandlogfirehose" => cmd_test_apply_writes_and_log_firehose(&arguments),
         "verifyrepo" => cmd_verify_repo(&arguments).await,
         "walkmst" => cmd_walk_mst(&arguments).await,

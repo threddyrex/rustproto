@@ -134,9 +134,20 @@ pub async fn get_blob(
         }
     }
 
-    // Check if blob bytes exist on disk
-    let blob_db = create_blob_db(&state.lfs, state.log);
-    match blob_db.has_blob_bytes(cid) {
+    // Check if blob bytes exist in the configured storage.
+    let blob_db = match create_blob_db(&state.lfs, state.log, &state.db) {
+        Ok(db) => db,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(GetBlobError {
+                    error: "InternalError".to_string(),
+                    message: format!("Failed to initialize blob storage: {}", e),
+                }),
+            ).into_response();
+        }
+    };
+    match blob_db.has_blob_bytes(cid).await {
         Ok(true) => {}
         Ok(false) => {
             return (
@@ -186,7 +197,7 @@ pub async fn get_blob(
     };
 
     // Get blob bytes
-    let blob_bytes = match blob_db.get_blob_bytes(cid) {
+    let blob_bytes = match blob_db.get_blob_bytes(cid).await {
         Ok(bytes) => bytes,
         Err(e) => {
             return (

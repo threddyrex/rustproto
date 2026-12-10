@@ -1,4 +1,4 @@
-//! (run on PDS) copies data from one PDS database to another, including repo header, repo commit, repo records, and blob metadata, and also copies blob files on disk. Useful for syncing data between PDS instances or for backup/restore purposes.
+//! (run on PDS) copies repo data and blobs between PDS instances, using each instance's configured blob storage.
 use std::collections::HashMap;
 use crate::cli::get_arg;
 use crate::log::{logger};
@@ -7,7 +7,7 @@ use crate::pds::blob_db::{BlobDb, create_blob_db};
 use crate::pds::db::PdsDb;
 
 
-pub fn cmd_sync_repo(args: &HashMap<String, String>) {
+pub async fn cmd_sync_repo(args: &HashMap<String, String>) {
     let log = logger();
     log.info("SyncRepo command started");
 
@@ -179,17 +179,29 @@ pub fn cmd_sync_repo(args: &HashMap<String, String>) {
     log.info(&format!("Blob metadata synced: {}", blobs_synced));
 
     // =========================================================================
-    // SYNC BLOB FILES (on disk)
+    // SYNC BLOB BYTES
     // =========================================================================
     log.info("");
     log.info("=== SYNC BLOB FILES ===");
-    let source_blob_db = create_blob_db(&source_lfs, log);
-    let dest_blob_db = create_blob_db(&dest_lfs, log);
+    let source_blob_db = match create_blob_db(&source_lfs, log, &source_db) {
+        Ok(db) => db,
+        Err(e) => {
+            log.error(&format!("Failed to initialize source blob storage: {}", e));
+            return;
+        }
+    };
+    let dest_blob_db = match create_blob_db(&dest_lfs, log, &dest_db) {
+        Ok(db) => db,
+        Err(e) => {
+            log.error(&format!("Failed to initialize destination blob storage: {}", e));
+            return;
+        }
+    };
 
     let mut blob_files_synced = 0;
     let mut blob_files_skipped = 0;
     for blob in &source_blobs {
-        match source_blob_db.has_blob_bytes(&blob.cid) {
+        match source_blob_db.has_blob_bytes(&blob.cid).await {
             Ok(true) => {}
             Ok(false) => {
                 log.info(&format!("Source blob file missing, skipping: {}", blob.cid));
@@ -202,7 +214,7 @@ pub fn cmd_sync_repo(args: &HashMap<String, String>) {
             }
         }
 
-        let bytes = match source_blob_db.get_blob_bytes(&blob.cid) {
+        let bytes = match source_blob_db.get_blob_bytes(&blob.cid).await {
             Ok(b) => b,
             Err(e) => {
                 log.error(&format!("Failed to read source blob file {}: {}", blob.cid, e));
@@ -211,7 +223,7 @@ pub fn cmd_sync_repo(args: &HashMap<String, String>) {
         };
 
         // Write blob to dest (overwrite if exists)
-        match dest_blob_db.insert_blob_bytes(&blob.cid, &bytes) {
+        match dest_blob_db.insert_blob_bytes(&blob.cid, &bytes).await {
             Ok(_) => {}
             Err(e) => {
                 log.error(&format!("Failed to write dest blob file {}: {}", blob.cid, e));

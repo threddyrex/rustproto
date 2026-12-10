@@ -423,8 +423,10 @@ mod tests {
                 content_length: blob_bytes.len() as i32,
             })
             .unwrap();
-        create_blob_db(&state.lfs, state.log)
+        create_blob_db(&state.lfs, state.log, &state.db)
+            .unwrap()
             .insert_blob_bytes(&blob_cid, blob_bytes)
+            .await
             .unwrap();
         let commit = state
             .db

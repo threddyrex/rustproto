@@ -155,7 +155,18 @@ pub async fn upload_blob(
         content_length,
     };
 
-    let blob_db = create_blob_db(&state.lfs, state.log);
+    let blob_db = match create_blob_db(&state.lfs, state.log, &state.db) {
+        Ok(db) => db,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UploadBlobError {
+                    error: "InternalError".to_string(),
+                    message: format!("Failed to initialize blob storage: {}", e),
+                }),
+            ).into_response();
+        }
+    };
 
     // Check if blob exists and update or insert accordingly
     match state.db.blob_exists(&cid) {
@@ -171,7 +182,7 @@ pub async fn upload_blob(
                 )
                     .into_response();
             }
-            if let Err(e) = blob_db.update_blob_bytes(&cid, &blob_bytes) {
+            if let Err(e) = blob_db.update_blob_bytes(&cid, &blob_bytes).await {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(UploadBlobError {
@@ -194,7 +205,7 @@ pub async fn upload_blob(
                 )
                     .into_response();
             }
-            if let Err(e) = blob_db.insert_blob_bytes(&cid, &blob_bytes) {
+            if let Err(e) = blob_db.insert_blob_bytes(&cid, &blob_bytes).await {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(UploadBlobError {
