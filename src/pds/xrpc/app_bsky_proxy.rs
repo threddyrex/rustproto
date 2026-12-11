@@ -100,6 +100,55 @@ fn extract_service_endpoint_from_did_doc(
     None
 }
 
+fn forward_request_headers_and_body(
+    mut request_builder: reqwest::RequestBuilder,
+    method: &Method,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> reqwest::RequestBuilder {
+    let excluded_headers: HashSet<&str> = [
+        "host",
+        "connection",
+        "authorization",
+        "atproto-proxy",
+        "content-length",
+    ]
+    .iter()
+    .cloned()
+    .collect();
+
+    for (name, value) in headers.iter() {
+        let name_lower = name.as_str().to_lowercase();
+
+        if excluded_headers.contains(name_lower.as_str())
+            || name_lower.starts_with("x-forwarded-")
+        {
+            continue;
+        }
+
+        // Skip gzip accept-encoding (let reqwest handle compression)
+        if name_lower == "accept-encoding" {
+            if let Ok(v) = value.to_str() {
+                if v.contains("gzip") {
+                    continue;
+                }
+            }
+        }
+
+        if let (Ok(header_name), Ok(header_value)) = (
+            HeaderName::from_bytes(name.as_str().as_bytes()),
+            HeaderValue::from_bytes(value.as_bytes()),
+        ) {
+            request_builder = request_builder.header(header_name, header_value);
+        }
+    }
+
+    if *method == Method::POST && !body.is_empty() {
+        request_builder = request_builder.body(body.to_vec());
+    }
+    request_builder
+}
+
 /// Proxy a request to the AppView.
 ///
 /// This handles /xrpc/app.bsky.* and /xrpc/chat.bsky.* endpoints by forwarding
@@ -373,52 +422,7 @@ pub async fn proxy_to_appview(
     // Add service auth JWT
     request_builder = request_builder.header("Authorization", format!("Bearer {}", service_auth_jwt));
 
-    // Copy headers from original request (excluding some)
-    let excluded_headers: HashSet<&str> = [
-        "host",
-        "connection",
-        "authorization",
-        "atproto-proxy",
-        "content-length",
-    ]
-    .iter()
-    .cloned()
-    .collect();
-
-    for (name, value) in headers.iter() {
-        let name_lower = name.as_str().to_lowercase();
-
-        // Skip excluded headers and X-Forwarded-* headers
-        if excluded_headers.contains(name_lower.as_str())
-            || name_lower.starts_with("x-forwarded-")
-        {
-            continue;
-        }
-
-        // Skip gzip accept-encoding (let reqwest handle compression)
-        if name_lower == "accept-encoding" {
-            if let Ok(v) = value.to_str() {
-                if v.contains("gzip") {
-                    continue;
-                }
-            }
-        }
-
-        if let (Ok(header_name), Ok(header_value)) = (
-            HeaderName::from_bytes(name.as_str().as_bytes()),
-            HeaderValue::from_bytes(value.as_bytes()),
-        ) {
-            request_builder = request_builder.header(header_name, header_value);
-        }
-    }
-
-    // Add body for POST requests
-    if method == Method::POST && !body.is_empty() {
-        if let Some(content_type) = headers.get("content-type").and_then(|v| v.to_str().ok()) {
-            request_builder = request_builder.header("Content-Type", content_type);
-        }
-        request_builder = request_builder.body(body.to_vec());
-    }
+    request_builder = forward_request_headers_and_body(request_builder, &method, &headers, &body);
     let build_request_ms = lap_ms(&mut lap);
 
     // Send the request
@@ -694,6 +698,27 @@ pub async fn app_bsky_fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxied_post_forwards_content_type_once_and_preserves_body() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        headers.insert("authorization", "Bearer original".parse().unwrap());
+        let body = Bytes::from_static(br#"{"seenAt":"2026-12-11T00:00:00Z"}"#);
+        let builder = reqwest::Client::new()
+            .post("https://example.com/xrpc/app.bsky.notification.updateSeen")
+            .header("authorization", "Bearer service");
+
+        let request = forward_request_headers_and_body(builder, &Method::POST, &headers, &body)
+            .build()
+            .unwrap();
+        let content_types: Vec<_> = request.headers().get_all("content-type").iter().collect();
+        assert_eq!(content_types.len(), 1);
+        assert_eq!(content_types[0], "application/json");
+        assert_eq!(request.headers().get_all("authorization").iter().count(), 1);
+        assert_eq!(request.headers()["authorization"], "Bearer service");
+        assert_eq!(request.body().unwrap().as_bytes().unwrap(), body.as_ref());
+    }
 
     #[test]
     fn endpoint_is_proxied_only_when_path_matches_configured_prefix() {
